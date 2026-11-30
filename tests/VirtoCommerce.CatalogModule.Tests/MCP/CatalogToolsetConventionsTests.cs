@@ -14,10 +14,15 @@ public class CatalogToolsetConventionsTests
         "find_products_not_for_sale", "get_catalog_overview", "get_catalog_structure", "get_product", "get_virtual_catalog", "search_products",
     ];
 
+    // upload_product_image, decided (design R4.6, QC): it keeps one file and changes no product, so it has no approval and
+    // nothing to preview; a file of the same name is replaced. The products change only through save_products, approved.
     [Fact]
     public void Toolset_FollowsTheMcpConventions()
     {
-        McpToolsetConventions.Verify<McpAssemblyMarker>();
+        McpToolsetConventions.Verify<McpAssemblyMarker>(x => x
+            .Ignore(McpConventionRules.DryRun, "upload_product_image", "It keeps one file and changes no product: no approval reads a preview.")
+            .Ignore(McpConventionRules.Safeguard, "upload_product_image", "Uploads need no approval ('I don't want 300 approvals'); a file of the " +
+                "same name is replaced, and products change only through save_products, which is approved."));
     }
 
     [Fact]

@@ -85,6 +85,9 @@ public class CatalogToolsTestData
     // Names whose save fails, as a database error would.
     public HashSet<string> FailingSaves { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    // The asset store, which upload_product_image writes to.
+    public InMemoryBlobStorage Assets { get; } = new();
+
     // Products the search index has no document of.
     public HashSet<string> NotIndexed { get; } = new(StringComparer.OrdinalIgnoreCase);
 

@@ -17,6 +17,7 @@ public static class CatalogMcpServiceCollectionExtensions
         services.AddTransient<CatalogRemovalCounter>();
         services.AddTransient<CatalogTree>();
         services.AddTransient<ProductFindingRows>();
+        services.AddTransient<ProductImageUploads>();
         services.AddTransient<StoreProductIndex>();
         services.AddTransient<StoreProducts>();
 

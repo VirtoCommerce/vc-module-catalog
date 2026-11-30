@@ -13,6 +13,7 @@ using MockQueryable;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
+using VirtoCommerce.AssetsModule.Core.Assets;
 using VirtoCommerce.CatalogModule.Core.Extensions;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
@@ -102,6 +103,14 @@ public static class CatalogToolsTestContext
         return user;
     }
 
+    // What uploading a store's product images needs: platform:asset:create, and store:read for that store only.
+    public static ClaimsPrincipal ImageUploaderOf(string storeId)
+    {
+        return McpTestUser.Create($"image-uploader-of-{storeId}")
+            .WithPermissions("platform:asset:create")
+            .WithScopedPermission("store:read", "StoreSelectedScope", storeId);
+    }
+
     // configure: what a test adds, such as the part of another module.
     public static McpToolHarness CreateHarness(CatalogToolsTestData data, Action<IServiceCollection> configure = null)
     {
@@ -152,6 +161,8 @@ public static class CatalogToolsTestContext
         services.AddSingleton<IOptions<SearchOptions>>(_ => Options.Create(new SearchOptions { Provider = data.SearchProvider }));
 
         // The platform's own checks and the mover REST's move uses, over the doubles.
+        services.AddSingleton<IBlobStorageProvider>(data.Assets);
+        services.AddSingleton<AbstractValidator<CatalogProduct>, ProductValidator>();
         services.AddSingleton<AbstractValidator<Property>, PropertyValidator>();
         services.AddSingleton<AbstractValidator<CategoryPropertyValidationRequest>, CategoryPropertyNameValidator>();
         services.AddTransient<ListEntryMover<Category>, CategoryMover>();
