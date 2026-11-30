@@ -106,6 +106,64 @@ public class ProductSetupService(
         return McpFindingSeverities.Critical.EqualsIgnoreCase(finding.Severity);
     }
 
+    // Catalog's part plans first: a row it refuses is not given to the parts after it, which plan on its product.
+    public virtual async Task PlanAsync(Store store, IList<ProductSetupRow> rows)
+    {
+        var context = await CreateContextAsync(store, rows);
+
+        foreach (var part in GetParts().OfType<IProductSetupSection>())
+        {
+            var partRows = rows.Where(x => !x.IsRefused).ToList();
+            if (partRows.Count == 0)
+            {
+                return;
+            }
+
+            var plans = await part.PlanAsync(context, partRows);
+            for (var i = 0; i < partRows.Count; i++)
+            {
+                partRows[i].Plans[part.Name] = plans[i];
+            }
+        }
+    }
+
+    // Catalog's part saves the new and changed products first, so the parts after it work on saved products; each other
+    // part applies only the rows its plan changes.
+    public virtual async Task ApplyAsync(Store store, IList<ProductSetupRow> rows)
+    {
+        var context = await CreateContextAsync(store, rows);
+        var applied = rows.Where(x => !x.IsRefused).ToList();
+
+        foreach (var part in GetParts().OfType<IProductSetupSection>())
+        {
+            var isCatalogPart = part.Name.EqualsIgnoreCase(CatalogProductSetupPart.PartName);
+            var partRows = applied
+                .Where(x => (isCatalogPart && x.IsNewProduct) || (x.Plans.TryGetValue(part.Name, out var plan) && plan.Changes.Count > 0))
+                .ToList();
+
+            if (partRows.Count > 0)
+            {
+                await part.ApplyAsync(context, partRows);
+            }
+        }
+    }
+
+    // The context of rows: their products are the rows' own, as the tools resolved them and the parts plan them.
+    protected virtual async Task<ProductSetupContext> CreateContextAsync(Store store, IList<ProductSetupRow> rows)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(rows);
+
+        var storeCatalogs = await GetStoreCatalogsAsync(store);
+        var context = AbstractTypeFactory<ProductSetupContext>.TryCreateInstance();
+        context.Store = store.CloneTyped();
+        context.StoreCatalog = storeCatalogs.StoreCatalog;
+        context.Catalogs = storeCatalogs.Catalogs;
+        context.Products = rows.Where(x => x.Product != null).Select(x => x.Product).ToList();
+
+        return context;
+    }
+
     protected virtual async Task<ProductSetupContext> CreateContextAsync(Store store, IList<string> productIds)
     {
         ArgumentNullException.ThrowIfNull(store);

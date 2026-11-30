@@ -27,6 +27,7 @@ using VirtoCommerce.CatalogModule.Data.Repositories;
 using VirtoCommerce.CatalogModule.Data.Services;
 using VirtoCommerce.CatalogModule.Data.Validation;
 using VirtoCommerce.CatalogModule.MCP;
+using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.CatalogModule.Web.Authorization;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.MCP.Core.Services;
@@ -116,12 +117,42 @@ public static class CatalogToolsTestContext
     {
         return McpToolHarness.Create<McpAssemblyMarker>(services =>
         {
-            AddCatalogServices(services, data);
-            services.AddCatalogMcpServices();
-            services.AddSingleton<IMcpPageSizeResolver, FixedPageSizeResolver>();
-            services.AddSingleton<IMcpPublicOriginResolver>(new McpPublicOriginResolver(Options.Create(new McpOptions { PublicOrigin = PublicOrigin })));
+            AddToolServices(services, data);
             configure?.Invoke(services);
         });
+    }
+
+    // The services of the tools and of their jobs, over the test data: the MCP module's job dispatcher and pending changes,
+    // and the job's user, as the platform signs them in.
+    public static void AddToolServices(IServiceCollection services, CatalogToolsTestData data)
+    {
+        AddCatalogServices(services, data);
+        services.AddCatalogMcpServices();
+        services.AddSingleton<IMcpPageSizeResolver, FixedPageSizeResolver>();
+        services.AddSingleton<IMcpPublicOriginResolver>(new McpPublicOriginResolver(Options.Create(new McpOptions { PublicOrigin = PublicOrigin })));
+        services.AddSingleton<IMcpJobDispatcher>(data.Jobs);
+        services.AddSingleton(CreatePendingChangeService(data));
+        services.AddSingleton<JobUserPrincipals>(new TestJobUserPrincipals(data));
+    }
+
+    // A job's handler over the same services as the tools.
+    public static T CreateJob<T>(CatalogToolsTestData data, Action<IServiceCollection> configure = null)
+    {
+        var services = new ServiceCollection();
+        AddToolServices(services, data);
+        configure?.Invoke(services);
+
+        return ActivatorUtilities.CreateInstance<T>(services.BuildServiceProvider());
+    }
+
+    private static IMcpPendingChangeService CreatePendingChangeService(CatalogToolsTestData data)
+    {
+        var service = new Mock<IMcpPendingChangeService>();
+        service
+            .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync((IList<string> ids, string _, bool _) => data.PendingChanges.Where(x => ids.Contains(x.Id)).ToList());
+
+        return service.Object;
     }
 
     public static Task<McpToolCallResult> CallAsync(McpToolHarness harness, ClaimsPrincipal user, string toolName, object arguments = null)
@@ -136,6 +167,7 @@ public static class CatalogToolsTestContext
         services.AddTransient<IProductSetupService, ProductSetupService>();
         services.AddTransient<IProductSetupFindings, ProductSetupFindings>();
         services.AddTransient<ProductIndexingTexts>();
+        services.AddTransient<ProductImagePaths>();
         services.AddProductSetupPart<CatalogProductSetupPart>();
 
         services.AddAuthorizationCore();
@@ -166,6 +198,7 @@ public static class CatalogToolsTestContext
         services.AddSingleton<AbstractValidator<Property>, PropertyValidator>();
         services.AddSingleton<AbstractValidator<CategoryPropertyValidationRequest>, CategoryPropertyNameValidator>();
         services.AddTransient<ListEntryMover<Category>, CategoryMover>();
+        services.AddTransient<ListEntryMover<CatalogProduct>, ProductMover>();
     }
 
     // The platform's JSON settings for permission scopes, which the catalog handler reads the scoped claims with: the
@@ -424,6 +457,39 @@ public static class CatalogToolsTestContext
         itemService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
             .ReturnsAsync((IList<string> ids, string _, bool _) => data.Products.Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase)).Select(x => LoadProduct(data, x)).ToList());
+        // A save keeps copies of the products, as the database would, and is logged; a product whose SKU is in FailingSaves
+        // fails the whole save.
+        itemService
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IList<CatalogProduct>>()))
+            .Returns((IList<CatalogProduct> products) =>
+            {
+                if (products.Any(x => data.FailingSaves.Contains(x.Code)))
+                {
+                    throw new InvalidOperationException("The database is not reachable.");
+                }
+
+                foreach (var product in products)
+                {
+                    var stored = product.CloneTyped();
+                    stored.Catalog = null;
+                    stored.Category = null;
+                    stored.MainProduct = null;
+                    stored.Outlines = null;
+                    stored.Variations = null;
+                    var index = data.Products.FindIndex(x => x.Id.EqualsIgnoreCase(product.Id));
+                    if (index >= 0)
+                    {
+                        data.Products[index] = stored;
+                    }
+                    else
+                    {
+                        data.Products.Add(stored);
+                    }
+                }
+
+                data.Writes.Add($"save products {string.Join(", ", products.Select(x => x.Code))}");
+                return Task.CompletedTask;
+            });
 
         return itemService.Object;
     }
@@ -566,6 +632,28 @@ public static class CatalogToolsTestContext
         copy.Category = LoadCategory(data, data.GetCategory(product.CategoryId));
         copy.Outlines = data.GetOutlines(product);
         copy.MainProduct = product.MainProductId == null ? null : data.GetProduct(product.MainProductId);
+
+        // A product saved without properties gets its category's, with its values, as ItemService loads them.
+        if (copy.Properties.IsNullOrEmpty())
+        {
+            copy.Properties = (copy.Category?.Properties ?? [])
+                .Where(x => x.Type is PropertyType.Product or PropertyType.Variation)
+                .Select(x =>
+                {
+                    var property = x.CloneTyped();
+                    property.Values = data.PropertyValues
+                        .Where(v => v.ItemId == product.Id && v.Name.EqualsIgnoreCase(x.Name))
+                        .Select(v => new PropertyValue { PropertyId = x.Id, PropertyName = x.Name, ValueType = x.ValueType, Value = v.Value, ValueId = v.DictionaryItemId })
+                        .ToList();
+                    return property;
+                })
+                .ToList();
+        }
+
+        // Every field, so a variation the product mover saves keeps what it had.
+        copy.Variations = product.MainProductId != null
+            ? []
+            : data.Products.Where(x => x.MainProductId == product.Id).Select(x => JsonConvert.DeserializeObject<Variation>(JsonConvert.SerializeObject(x))).ToList();
 
         return copy;
     }

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.MCP.Testing;
 using Xunit;
@@ -231,11 +232,11 @@ public class ProductImageToolsTests
     public void GetAssetPath_WritesTheOtherCharactersOfTheStoreAndTheSku()
     {
         // Arrange
-        var uploads = new ProductImageUploads(new InMemoryBlobStorage(), null);
+        var paths = new ProductImagePaths();
 
         // Act
-        var slashes = uploads.GetAssetPath("store/1", "a/b", "tee.jpg");
-        var tildes = uploads.GetAssetPath("store~2F1", "a~2Fb", "tee.jpg");
+        var slashes = paths.GetAssetPath("store/1", "a/b", "tee.jpg");
+        var tildes = paths.GetAssetPath("store~2F1", "a~2Fb", "tee.jpg");
 
         // Assert
         Assert.Equal("catalog/uploads/store~2F1/a~2Fb/tee.jpg", slashes);

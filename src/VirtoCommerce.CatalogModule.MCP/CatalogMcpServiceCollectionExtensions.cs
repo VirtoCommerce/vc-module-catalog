@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
+using VirtoCommerce.CatalogModule.MCP.Jobs;
 using VirtoCommerce.CatalogModule.MCP.Services;
+using VirtoCommerce.Platform.Core.Jobs;
 
 namespace VirtoCommerce.CatalogModule.MCP;
 
@@ -18,6 +20,12 @@ public static class CatalogMcpServiceCollectionExtensions
         services.AddTransient<CatalogTree>();
         services.AddTransient<ProductFindingRows>();
         services.AddTransient<ProductImageUploads>();
+        services.AddTransient<ProductRowReader>();
+        services.AddTransient<ProductRowResolver>();
+        services.AddTransient<ProductSavePlanner>();
+        services.AddTransient<JobUserPrincipals>();
+        // The jobs of the tools run only as the MCP module dispatches them, never on demand by name.
+        services.AddBackgroundJob<ProductSaveJob>(triggerable: false);
         services.AddTransient<StoreProductIndex>();
         services.AddTransient<StoreProducts>();
 

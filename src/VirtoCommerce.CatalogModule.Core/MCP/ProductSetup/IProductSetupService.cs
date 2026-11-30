@@ -24,4 +24,12 @@ public interface IProductSetupService
 
     // Whether a finding keeps the product from being bought.
     bool BlocksSale(McpFinding finding);
+
+    // Each section part's plan of the rows, Catalog's part first, then the other parts on the rows it did not refuse; the
+    // plans go into the rows. Nothing is saved: the rows' products are copies, which the parts change as they plan.
+    Task PlanAsync(Store store, IList<ProductSetupRow> rows);
+
+    // Applies the planned rows that have no errors, part by part: Catalog's part saves the products, then each other part
+    // applies its sections. A part that fails leaves the parts before it applied, and throws.
+    Task ApplyAsync(Store store, IList<ProductSetupRow> rows);
 }

@@ -88,6 +88,17 @@ public class CatalogToolsTestData
     // The asset store, which upload_product_image writes to.
     public InMemoryBlobStorage Assets { get; } = new();
 
+    // The jobs the tools queued, which a test runs itself.
+    public RecordingJobDispatcher Jobs { get; } = new();
+
+    // Approved changes, whose arguments a job reads.
+    public List<VirtoCommerce.MCP.Core.Models.McpPendingChange> PendingChanges { get; } = [];
+
+    // The user a job runs as, signed in by id (JobUserId).
+    public const string JobUserId = "job-user";
+
+    public System.Security.Claims.ClaimsPrincipal JobUser { get; set; }
+
     // Products the search index has no document of.
     public HashSet<string> NotIndexed { get; } = new(StringComparer.OrdinalIgnoreCase);
 

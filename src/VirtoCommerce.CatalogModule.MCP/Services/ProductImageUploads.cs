@@ -3,13 +3,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using FluentValidation;
 using ModelContextProtocol;
 using VirtoCommerce.AssetsModule.Core.Assets;
 using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Exceptions;
@@ -17,17 +16,11 @@ using VirtoCommerce.Platform.Core.Exceptions;
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
 // Product images, uploaded one by one before save_products links them: checked by their content and kept in the asset
-// store under catalog/uploads/{store}/{sku}/{file name}. save_products finds a file by the same names, so the naming lives
-// here once.
-public partial class ProductImageUploads(IBlobStorageProvider blobStorageProvider, AbstractValidator<CatalogProduct> productValidator)
+// store under catalog/uploads/{store}/{sku}/{file name} (ProductImagePaths, by which save_products finds them).
+public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, AbstractValidator<CatalogProduct> productValidator, ProductImagePaths paths)
 {
-    public const string UploadsFolder = "catalog/uploads";
-
     // The largest image taken, decoded: 10 MB.
     public const int MaxImageBytes = 10 * 1024 * 1024;
-
-    // The longest file name kept.
-    public const int MaxFileNameLength = 200;
 
     public const string Jpeg = "JPEG";
     public const string Png = "PNG";
@@ -68,9 +61,7 @@ public partial class ProductImageUploads(IBlobStorageProvider blobStorageProvide
         return upload;
     }
 
-    // The name a file is kept under: the last part of the name sent, without a path's folders; each run of characters other
-    // than Latin letters, digits, '-', '_' and '.' written as one '-'; no '-' or '.' at either end of the part before the
-    // extension; at most 200 characters. save_products cleans the names its rows give the same way.
+    // The name a file is kept under (ProductImagePaths, which save_products cleans the names of its rows with too).
     public virtual string GetFileName(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName))
@@ -78,58 +69,14 @@ public partial class ProductImageUploads(IBlobStorageProvider blobStorageProvide
             throw new McpException("file_name is required: the name to keep the image under, such as tee-black-front.jpg.");
         }
 
-        var name = fileName.Split('/', '\\')[^1];
-        var dot = name.LastIndexOf('.');
-        var extension = dot < 0 ? string.Empty : $".{OtherCharacters().Replace(name[(dot + 1)..], "-")}";
-        var stem = OtherCharacters().Replace(dot < 0 ? name : name[..dot], "-").Trim('-', '.');
-
-        if (stem.Length > MaxFileNameLength - extension.Length)
-        {
-            stem = stem[..Math.Max(0, MaxFileNameLength - extension.Length)].Trim('-', '.');
-        }
-
-        if (stem.Length == 0)
-        {
-            throw new McpException($"file_name '{fileName}' has no Latin letter or digit before its extension: a name keeps Latin letters, " +
+        return paths.GetFileName(fileName)
+            ?? throw new McpException($"file_name '{fileName}' has no Latin letter or digit before its extension: a name keeps Latin letters, " +
                 "digits, '-', '_' and '.', such as tee-black-front.jpg.");
-        }
-
-        return stem + extension;
     }
 
-    // The asset store path of an uploaded image.
     public virtual string GetAssetPath(string storeId, string sku, string fileName)
     {
-        return $"{UploadsFolder}/{GetFolderName(storeId)}/{GetFolderName(sku)}/{fileName}";
-    }
-
-    // A folder named after a store id or a SKU, the same for the upload and for save_products, which finds the file: Latin
-    // letters, digits, '-', '_' and a '.' inside the name stay; any other character is written as '~' and its UTF-8 bytes
-    // in hex, '~' itself as ~7E. So no value leaves its folder ('/', '\', '..'), and two values never share one.
-    public virtual string GetFolderName(string value)
-    {
-        var builder = new StringBuilder(value.Length);
-        var position = 0;
-        Span<byte> utf8 = stackalloc byte[4];
-
-        foreach (var rune in value.EnumerateRunes())
-        {
-            var inside = position > 0 && position + rune.Utf16SequenceLength < value.Length;
-            position += rune.Utf16SequenceLength;
-
-            if (rune.IsAscii && (char.IsAsciiLetterOrDigit((char)rune.Value) || rune.Value is '-' or '_' || (rune.Value == '.' && inside)))
-            {
-                builder.Append((char)rune.Value);
-                continue;
-            }
-
-            foreach (var b in utf8[..rune.EncodeToUtf8(utf8)])
-            {
-                builder.Append('~').Append(b.ToString("X2", CultureInfo.InvariantCulture));
-            }
-        }
-
-        return builder.ToString();
+        return paths.GetAssetPath(storeId, sku, fileName);
     }
 
     // JPEG, PNG, GIF or WebP by the file's first bytes; null for any other content.
@@ -261,7 +208,4 @@ public partial class ProductImageUploads(IBlobStorageProvider blobStorageProvide
 
         return content.ToArray().AsSpan().SequenceEqual(bytes);
     }
-
-    [GeneratedRegex("[^A-Za-z0-9_.-]+")]
-    private static partial Regex OtherCharacters();
 }

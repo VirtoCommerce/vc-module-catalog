@@ -1,0 +1,492 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CatalogModule.Core.Model.ListEntry;
+using VirtoCommerce.CatalogModule.Core.Model.Search;
+using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.MCP.Core.Models;
+using VirtoCommerce.Platform.Core.Common;
+using CatalogSettings = VirtoCommerce.CatalogModule.Core.ModuleConstants.Settings;
+
+namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
+
+// Catalog's section of a product row: the row's own fields. The rows come resolved by the tools: an existing product's
+// copy, or a new product with its id, code, catalog, category and parent set, and the category an existing product moves
+// to. A field the row leaves out changes nothing; an empty text clears a text field.
+public partial class CatalogProductSetupPart
+{
+    // The image group an uploaded image is linked in.
+    public const string ImageGroup = "images";
+
+    // The most allowed values a refusal of a dictionary value lists.
+    public const int MaxListedValues = 20;
+
+    // The longest text a change shows; a longer description is cut in the preview only.
+    public const int MaxShownTextLength = 100;
+
+    public virtual Type SectionType => typeof(CatalogProductSection);
+
+    public virtual async Task<IList<McpSetupPartPlan>> PlanAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
+    {
+        var dictionaryItems = await GetDictionaryItemsAsync(rows);
+        var result = new List<McpSetupPartPlan>();
+
+        foreach (var row in rows)
+        {
+            var plan = AbstractTypeFactory<McpSetupPartPlan>.TryCreateInstance();
+            // The tools check the row's product permission, create or update on its catalog, before the parts plan.
+            plan.RequiredPermissions = [];
+
+            if (row.GetSection(Name) is CatalogProductSection section)
+            {
+                PlanProduct(context, row, section, plan, dictionaryItems);
+            }
+
+            result.Add(plan);
+        }
+
+        return result;
+    }
+
+    // Saves the rows' products in one save, with their uploaded images linked; then moves the products whose category
+    // changes, with their variations, as the REST move does.
+    public virtual async Task ApplyAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
+    {
+        var catalogs = await GetCatalogsAsync(context, rows);
+
+        foreach (var row in rows)
+        {
+            if (row.GetSection(Name) is CatalogProductSection { Images: not null } section)
+            {
+                await LinkImagesAsync(context, row, section.Images);
+            }
+
+            catalogs.TryGetValue(row.Product.CatalogId, out var catalog);
+            AbstractTypeFactory<CatalogSeoInfoDefaults>.TryCreateInstance().PrepareProduct(row.Product, catalog, row.IsNewProduct);
+        }
+
+        // One save: a new variation and its new parent go together, the database orders their inserts.
+        await itemService.SaveChangesAsync(rows.Select(x => x.Product).ToList());
+
+        foreach (var group in rows.Where(IsMoved).GroupBy(x => x.Category.Id, StringComparer.OrdinalIgnoreCase))
+        {
+            var request = AbstractTypeFactory<ListEntriesMoveRequest>.TryCreateInstance();
+            request.Catalog = group.First().Category.CatalogId;
+            request.Category = group.Key;
+            request.ListEntries = group.Select(x => (ListEntryBase)new ProductListEntry { Id = x.Product.Id, Type = ProductListEntry.TypeName }).ToList();
+
+            await productMover.ConfirmMoveAsync(await productMover.PrepareMoveAsync(request));
+        }
+    }
+
+    protected virtual void PlanProduct(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
+        IDictionary<string, IList<PropertyDictionaryItem>> dictionaryItems)
+    {
+        var product = row.Product;
+
+        if (row.IsNewProduct)
+        {
+            plan.AddChange("category", null, row.CategoryPath);
+            plan.AddChange("parent_sku", null, section.ParentSku);
+        }
+        else if (IsMoved(row))
+        {
+            // The move itself happens on save, through the product mover; the product's copy keeps its category.
+            plan.AddChange("category", GetOwnPath(product), row.CategoryPath);
+        }
+
+        PlanName(row, section, plan);
+        PlanText(plan, "gtin", product.Gtin, section.Gtin, x => product.Gtin = x);
+        PlanText(plan, "vendor", product.Vendor, section.Vendor, x => product.Vendor = x);
+        PlanText(plan, "manufacturer_part_number", product.ManufacturerPartNumber, section.ManufacturerPartNumber, x => product.ManufacturerPartNumber = x);
+        PlanFlag(plan, "active", product.IsActive, section.Active, x => product.IsActive = x);
+        PlanFlag(plan, "buyable", product.IsBuyable, section.Buyable, x => product.IsBuyable = x);
+        PlanFlag(plan, "track_inventory", product.TrackInventory, section.TrackInventory, x => product.TrackInventory = x);
+        PlanDescriptions(context, row, section, plan);
+        PlanProperties(context, row, section, plan, dictionaryItems);
+        PlanImages(row, section, plan);
+    }
+
+    protected virtual void PlanName(ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan)
+    {
+        if (section.Name == null)
+        {
+            return;
+        }
+
+        var name = section.Name.Trim();
+        if (name.Length == 0)
+        {
+            plan.Errors.Add("name is empty: a product needs a name.");
+            return;
+        }
+
+        plan.AddChange("name", row.IsNewProduct ? null : row.Product.Name, name);
+        row.Product.Name = name;
+    }
+
+    // A text field: left out keeps it, an empty text clears it.
+    protected virtual void PlanText(McpSetupPartPlan plan, string field, string current, string value, Action<string> set)
+    {
+        if (value == null)
+        {
+            return;
+        }
+
+        var text = value.Trim().Length == 0 ? null : value.Trim();
+        plan.AddChange(field, current, text);
+        set(text);
+    }
+
+    protected virtual void PlanFlag(McpSetupPartPlan plan, string field, bool? current, bool? value, Action<bool?> set)
+    {
+        if (value == null)
+        {
+            return;
+        }
+
+        plan.AddChange(field, current, value);
+        set(value);
+    }
+
+    // description: the store's default language; descriptions: the languages they name. An empty text removes the
+    // description of its language.
+    protected virtual void PlanDescriptions(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan)
+    {
+        var texts = new List<(string Language, string Text)>();
+        var defaultLanguage = context.Store?.DefaultLanguage;
+
+        if (section.Description != null)
+        {
+            texts.Add((defaultLanguage, section.Description));
+        }
+
+        texts.AddRange((section.Descriptions ?? new Dictionary<string, string>()).Select(x => (x.Key, x.Value ?? string.Empty)));
+
+        foreach (var (language, text) in texts)
+        {
+            if (string.IsNullOrEmpty(language))
+            {
+                plan.Errors.Add("description needs the store's default language, which the store does not have: give the text by language in descriptions.");
+                continue;
+            }
+
+            var from = GetDescription(row.Product, language, orWithoutLanguage: false);
+            var to = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+            plan.AddChange($"description ({language})", Shorten(from), Shorten(to));
+            SetDescription(row.Product, language, to);
+        }
+    }
+
+    protected virtual void SetDescription(CatalogProduct product, string language, string text)
+    {
+        var reviewType = CatalogSettings.General.EditorialReviewTypes.DefaultValue?.ToString();
+        product.Reviews ??= [];
+        var review = product.Reviews.FirstOrDefault(x => x.LanguageCode.EqualsIgnoreCase(language) &&
+            (string.IsNullOrEmpty(x.ReviewType) || x.ReviewType.EqualsIgnoreCase(reviewType)));
+
+        if (text == null)
+        {
+            if (review != null)
+            {
+                // By reference: a review without an id equals any other review without one (Entity.Equals).
+                product.Reviews = product.Reviews.Where(x => !ReferenceEquals(x, review)).ToList();
+            }
+
+            return;
+        }
+
+        if (review == null)
+        {
+            review = AbstractTypeFactory<EditorialReview>.TryCreateInstance();
+            review.LanguageCode = language;
+            review.ReviewType = reviewType;
+            product.Reviews.Add(review);
+        }
+
+        review.Content = text;
+    }
+
+    // Properties by name among the product's own ones (a variation's variation ones too): each value converted to the
+    // property's type; a dictionary value matched by its alias or one of its values; null removes the values; a property
+    // with several values takes its complete list.
+    protected virtual void PlanProperties(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
+        IDictionary<string, IList<PropertyDictionaryItem>> dictionaryItems)
+    {
+        if (section.Properties == null)
+        {
+            return;
+        }
+
+        var language = context.Store?.DefaultLanguage;
+        var properties = GetOwnProperties(row.Product).ToList();
+
+        foreach (var (name, value) in section.Properties)
+        {
+            var property = properties.FirstOrDefault(x => x.Name.EqualsIgnoreCase(name));
+            if (property == null)
+            {
+                plan.Errors.Add($"Property '{name}' is not one of this product's: its category has no such property. setup_catalog or " +
+                    "apply_catalog_changes adds one.");
+                continue;
+            }
+
+            dictionaryItems.TryGetValue(property.Id ?? string.Empty, out var items);
+            var values = ConvertValues(property, value, items ?? [], language, out var error);
+            if (error != null)
+            {
+                plan.Errors.Add(error);
+                continue;
+            }
+
+            var from = FormatValue(GetValue(property, language));
+            SetValues(property, values, language);
+            plan.AddChange($"properties.{property.Name}", from, FormatValue(GetValue(property, language)));
+        }
+    }
+
+    protected virtual IList<PropertyValue> ConvertValues(Property property, object value, IList<PropertyDictionaryItem> items, string language, out string error)
+    {
+        error = null;
+        var element = value is JsonElement json ? json : JsonSerializer.SerializeToElement(value);
+        var result = new List<PropertyValue>();
+
+        if (element.ValueKind == JsonValueKind.Null)
+        {
+            return result;
+        }
+
+        var elements = element.ValueKind == JsonValueKind.Array ? element.EnumerateArray().ToList() : [element];
+        if (elements.Count > 1 && !property.Multivalue)
+        {
+            error = $"Property '{property.Name}' takes one value; {elements.Count} were given.";
+            return result;
+        }
+
+        foreach (var item in elements)
+        {
+            var propertyValue = property.Dictionary ? GetDictionaryValue(property, item, items, out error) : GetValue(property, item, out error);
+            if (error != null)
+            {
+                return result;
+            }
+
+            propertyValue.PropertyId = property.Id;
+            propertyValue.PropertyName = property.Name;
+            propertyValue.ValueType = property.ValueType;
+            propertyValue.LanguageCode = property.Multilanguage ? language : null;
+            result.Add(propertyValue);
+        }
+
+        return result;
+    }
+
+    protected virtual PropertyValue GetValue(Property property, JsonElement element, out string error)
+    {
+        error = null;
+        var value = AbstractTypeFactory<PropertyValue>.TryCreateInstance();
+        object converted = property.ValueType switch
+        {
+            PropertyValueType.ShortText or PropertyValueType.LongText or PropertyValueType.Html =>
+                element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ? GetText(element) : null,
+            PropertyValueType.Number => element.ValueKind == JsonValueKind.Number ? element.GetDecimal() :
+                element.ValueKind == JsonValueKind.String && decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? number : null,
+            PropertyValueType.Integer => element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var integer) ? integer :
+                element.ValueKind == JsonValueKind.String && int.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
+            PropertyValueType.Boolean => element.ValueKind is JsonValueKind.True or JsonValueKind.False ? element.GetBoolean() :
+                element.ValueKind == JsonValueKind.String && bool.TryParse(element.GetString(), out var flag) ? flag : null,
+            PropertyValueType.DateTime => element.ValueKind == JsonValueKind.String &&
+                DateTime.TryParse(element.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var date) ? date : null,
+            _ => null,
+        };
+
+        if (converted == null)
+        {
+            error = property.ValueType is PropertyValueType.GeoPoint or PropertyValueType.Measure or PropertyValueType.Color
+                ? $"Property '{property.Name}' is of type {property.ValueType}, which save_products does not set: the back office sets it."
+                : $"'{GetText(element)}' is not a value of property '{property.Name}', which takes {GetTypeText(property.ValueType)}.";
+            return value;
+        }
+
+        value.Value = converted;
+
+        return value;
+    }
+
+    protected virtual PropertyValue GetDictionaryValue(Property property, JsonElement element, IList<PropertyDictionaryItem> items, out string error)
+    {
+        error = null;
+        var text = GetText(element);
+        var item = items.FirstOrDefault(x => x.Alias.EqualsIgnoreCase(text)) ??
+            items.FirstOrDefault(x => (x.LocalizedValues ?? []).Any(v => v.Value.EqualsIgnoreCase(text)));
+        var value = AbstractTypeFactory<PropertyValue>.TryCreateInstance();
+
+        if (item == null)
+        {
+            var listed = items.Take(MaxListedValues).Select(x => x.Alias).ToList();
+            var more = items.Count > MaxListedValues ? $" and {items.Count - MaxListedValues} more" : string.Empty;
+            error = $"'{text}' is not a value of property '{property.Name}'. Its values: {string.Join(", ", listed)}{more}.";
+            return value;
+        }
+
+        value.ValueId = item.Id;
+        value.Alias = item.Alias;
+        value.Value = item.Alias;
+
+        return value;
+    }
+
+    // The property's values in the language: a property in several languages keeps its values in the other languages.
+    protected virtual void SetValues(Property property, IList<PropertyValue> values, string language)
+    {
+        var kept = property.Multilanguage
+            ? (property.Values ?? []).Where(x => !x.LanguageCode.EqualsIgnoreCase(language))
+            : [];
+
+        property.Values = kept.Concat(values).ToList();
+    }
+
+    // images: the uploaded files the row names, compared by name; the files are looked up when the row is saved.
+    protected virtual void PlanImages(ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan)
+    {
+        if (section.Images == null)
+        {
+            return;
+        }
+
+        var names = new List<string>();
+        foreach (var image in section.Images)
+        {
+            var name = imagePaths.GetFileName(image);
+            if (name == null)
+            {
+                plan.Errors.Add($"Image '{image}' has no Latin letter or digit before its extension: name it as it was uploaded.");
+                return;
+            }
+
+            names.Add(name);
+        }
+
+        section.Images = names;
+        var current = (row.Product.Images ?? []).OrderBy(x => x.SortOrder).Select(x => x.Name).ToList();
+        if (!current.SequenceEqual(names, StringComparer.OrdinalIgnoreCase))
+        {
+            plan.AddChange("images", string.Join(", ", current), string.Join(", ", names));
+        }
+    }
+
+    // The uploaded files the row names, in order; an image linked already stays as it is. A file that was not uploaded is
+    // left out, and the row says so.
+    protected virtual async Task LinkImagesAsync(ProductSetupContext context, ProductSetupRow row, IList<string> names)
+    {
+        var current = row.Product.Images ?? [];
+        var images = new List<Image>();
+
+        for (var i = 0; i < names.Count; i++)
+        {
+            var path = imagePaths.GetAssetPath(context.Store.Id, row.Sku, names[i]);
+            if (await blobStorageProvider.GetBlobInfoAsync(path) == null)
+            {
+                row.Warnings.Add($"Image '{names[i]}' was not uploaded for SKU '{row.Sku}': upload it with upload_product_image, then save the row again.");
+                continue;
+            }
+
+            var image = current.FirstOrDefault(x => x.Url.EqualsIgnoreCase(path)) ?? AbstractTypeFactory<Image>.TryCreateInstance();
+            image.Url = path;
+            image.RelativeUrl = path;
+            image.Name = names[i];
+            image.Group = ImageGroup;
+            image.SortOrder = i;
+            images.Add(image);
+        }
+
+        row.Product.Images = images;
+    }
+
+    protected virtual bool IsMoved(ProductSetupRow row)
+    {
+        return !row.IsNewProduct && row.Category != null && !row.Category.Id.EqualsIgnoreCase(row.Product.CategoryId);
+    }
+
+    // The dictionary values of the dictionary properties the rows set, in one search.
+    protected virtual async Task<IDictionary<string, IList<PropertyDictionaryItem>>> GetDictionaryItemsAsync(IList<ProductSetupRow> rows)
+    {
+        var propertyIds = rows
+            .Where(x => x.GetSection(Name) is CatalogProductSection { Properties: not null })
+            .SelectMany(x => GetOwnProperties(x.Product).Where(p => p.Dictionary && ((CatalogProductSection)x.GetSection(Name)).Properties.Keys.ContainsIgnoreCase(p.Name)))
+            .Select(x => x.Id)
+            .Where(x => !string.IsNullOrEmpty(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (propertyIds.Count == 0)
+        {
+            return new Dictionary<string, IList<PropertyDictionaryItem>>();
+        }
+
+        var criteria = AbstractTypeFactory<PropertyDictionaryItemSearchCriteria>.TryCreateInstance();
+        criteria.PropertyIds = propertyIds;
+        criteria.Take = int.MaxValue;
+        var items = (await dictionaryItemSearchService.SearchAsync(criteria, clone: false)).Results;
+
+        return items
+            .GroupBy(x => x.PropertyId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(x => x.Key, x => (IList<PropertyDictionaryItem>)x.ToList(), StringComparer.OrdinalIgnoreCase);
+    }
+
+    protected virtual async Task<IDictionary<string, Catalog>> GetCatalogsAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
+    {
+        var result = context.Catalogs.ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
+        var missing = rows.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x) && !result.ContainsKey(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        if (missing.Count > 0)
+        {
+            foreach (var catalog in await catalogService.GetAsync(missing))
+            {
+                result[catalog.Id] = catalog;
+            }
+        }
+
+        return result;
+    }
+
+    protected static string GetText(JsonElement element)
+    {
+        return element.ValueKind == JsonValueKind.String ? element.GetString() : element.GetRawText();
+    }
+
+    protected static string GetTypeText(PropertyValueType type)
+    {
+        return type switch
+        {
+            PropertyValueType.Number => "a number",
+            PropertyValueType.Integer => "a whole number",
+            PropertyValueType.Boolean => "true or false",
+            PropertyValueType.DateTime => "a date",
+            _ => "a text",
+        };
+    }
+
+    // A value as a change shows it: a list joined, a date in ISO 8601, a long text cut.
+    protected static string FormatValue(object value)
+    {
+        return value switch
+        {
+            null => null,
+            IEnumerable<object> list => string.Join(", ", list.Select(FormatValue)),
+            DateTime date => date.ToString("O", CultureInfo.InvariantCulture),
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            _ => Shorten(value.ToString()),
+        };
+    }
+
+    protected static string Shorten(string text)
+    {
+        return text?.Length > MaxShownTextLength ? $"{text[..MaxShownTextLength]}..." : text;
+    }
+}

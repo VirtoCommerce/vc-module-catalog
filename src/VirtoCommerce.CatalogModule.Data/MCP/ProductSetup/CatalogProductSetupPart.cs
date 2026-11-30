@@ -4,10 +4,14 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using VirtoCommerce.AssetsModule.Core.Assets;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Outlines;
+using VirtoCommerce.CatalogModule.Core.Search;
+using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.Repositories;
+using VirtoCommerce.CatalogModule.Data.Services;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Data.Infrastructure;
@@ -20,11 +24,17 @@ namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 // __outline and the date window; X-Catalog and X-Cart sell only an active, buyable product that the index finds). Catalog
 // cannot call those modules, as they depend on it: each rule is a protected virtual method, so a solution that changes
 // the storefront's rules changes the check the same way.
-public class CatalogProductSetupPart(
+public partial class CatalogProductSetupPart(
     IProductSetupFindings setupFindings,
     ProductIndexingTexts indexingTexts,
-    Func<ICatalogRepository> repositoryFactory)
-    : IProductSetupState, IProductSetupCheck
+    Func<ICatalogRepository> repositoryFactory,
+    IItemService itemService,
+    ICatalogService catalogService,
+    IPropertyDictionaryItemSearchService dictionaryItemSearchService,
+    ListEntryMover<CatalogProduct> productMover,
+    IBlobStorageProvider blobStorageProvider,
+    ProductImagePaths imagePaths)
+    : IProductSetupState, IProductSetupCheck, IProductSetupSection
 {
     public const string PartName = "product";
 
