@@ -456,7 +456,10 @@ public static class CatalogToolsTestContext
         var itemService = new Mock<IItemService>();
         itemService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
-            .ReturnsAsync((IList<string> ids, string _, bool _) => data.Products.Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase)).Select(x => LoadProduct(data, x)).ToList());
+            .ReturnsAsync((IList<string> ids, string responseGroup, bool _) => data.Products
+                .Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase))
+                .Select(x => LoadProduct(data, x, responseGroup))
+                .ToList());
         // A save keeps copies of the products, as the database would, and is logged; a product whose SKU is in FailingSaves
         // fails the whole save.
         itemService
@@ -490,6 +493,22 @@ public static class CatalogToolsTestContext
                 data.Writes.Add($"save products {string.Join(", ", products.Select(x => x.Code))}");
                 return Task.CompletedTask;
             });
+        // A deletion is logged with the products it was given, and it removes their variations too, as the database does; a
+        // product whose SKU is in FailingSaves fails the whole deletion.
+        itemService
+            .Setup(x => x.DeleteAsync(It.IsAny<IList<string>>(), It.IsAny<bool>()))
+            .Returns((IList<string> ids, bool _) =>
+            {
+                var given = data.Products.Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase)).ToList();
+                if (given.Any(x => data.FailingSaves.Contains(x.Code)))
+                {
+                    throw new InvalidOperationException("The database is not reachable.");
+                }
+
+                data.Products.RemoveAll(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase) || ids.Contains(x.MainProductId, StringComparer.OrdinalIgnoreCase));
+                data.Writes.Add($"delete products {string.Join(", ", given.Select(x => x.Code))}");
+                return Task.CompletedTask;
+            });
 
         return itemService.Object;
     }
@@ -519,7 +538,11 @@ public static class CatalogToolsTestContext
                     .Where(x => string.IsNullOrEmpty(criteria.MainProductId) ? criteria.SearchInVariations || x.MainProductId == null : x.MainProductId == criteria.MainProductId)
                     .ToList();
 
-                return new ProductSearchResult { TotalCount = found.Count, Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => LoadProduct(data, x)).ToList() };
+                return new ProductSearchResult
+                {
+                    TotalCount = found.Count,
+                    Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => LoadProduct(data, x, criteria.ResponseGroup)).ToList(),
+                };
             });
 
         return searchService.Object;
@@ -624,7 +647,16 @@ public static class CatalogToolsTestContext
         return copy;
     }
 
-    // A copy of the product with its catalog, category and outlines, as ItemService loads it.
+    // A copy of the product with its catalog, category and outlines, as ItemService loads it, reduced to the response group
+    // as ItemService reduces it.
+    private static CatalogProduct LoadProduct(CatalogToolsTestData data, CatalogProduct product, string responseGroup)
+    {
+        var copy = LoadProduct(data, product);
+        copy.ReduceDetails(responseGroup);
+
+        return copy;
+    }
+
     private static CatalogProduct LoadProduct(CatalogToolsTestData data, CatalogProduct product)
     {
         var copy = product.CloneTyped();

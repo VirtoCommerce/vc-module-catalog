@@ -48,7 +48,25 @@ public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupS
     // "B2B-store, Foo and 2 other stores", "2 stores you may not read", or "no store".
     public virtual string Describe(ClaimsPrincipal user, IDictionary<string, IList<Store>> storesByCatalog, string catalogId)
     {
-        var stores = storesByCatalog.TryGetValue(catalogId, out var list) ? list : [];
+        return DescribeStores(user, storesByCatalog.TryGetValue(catalogId, out var list) ? list : []);
+    }
+
+    // The stores a change of products of the catalogs reaches, as a sentence: in a dry run the stores the user may read are
+    // named and the others counted; in an approved run, whose answer is kept for the requester, they are only counted.
+    public virtual async Task<string> DescribeProductStoresAsync(ClaimsPrincipal user, IList<string> catalogIds, bool isApprovedRun)
+    {
+        var storesByCatalog = await GetStoresByCatalogAsync();
+        var stores = catalogIds
+            .SelectMany(x => storesByCatalog.TryGetValue(x, out var list) ? list : [])
+            .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var text = isApprovedRun ? CountStores(stores.Count) : DescribeStores(user, stores);
+
+        return $"The products are sold by {text}.";
+    }
+
+    protected virtual string DescribeStores(ClaimsPrincipal user, IList<Store> stores)
+    {
         var names = stores
             .Where(x => access.IsGranted(user, StorePermissions.Read, CatalogAccess.StoreScopeType, x.Id))
             .Select(x => x.Name ?? x.Id)
@@ -73,6 +91,16 @@ public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupS
             0 => named,
             1 => $"{named} and 1 other store",
             _ => $"{named} and {others} other stores",
+        };
+    }
+
+    protected static string CountStores(int count)
+    {
+        return count switch
+        {
+            0 => "no store",
+            1 => "1 store",
+            _ => $"{count} stores",
         };
     }
 }

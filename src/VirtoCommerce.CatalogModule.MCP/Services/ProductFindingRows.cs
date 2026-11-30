@@ -5,7 +5,9 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
+using VirtoCommerce.CatalogModule.MCP.Tools;
 using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
@@ -118,7 +120,16 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
     // The tool that fixes a finding, or null when only the back office does.
     protected virtual string GetTool(McpFinding finding)
     {
-        return null;
+        if (!finding.Category.EqualsIgnoreCase(CatalogProductSetupPart.PartName))
+        {
+            return null;
+        }
+
+        return finding.Id switch
+        {
+            CatalogProductSetupPart.FindingIds.Inactive or CatalogProductSetupPart.FindingIds.NotBuyable => ProductActionTools.PutOnSaleToolName,
+            _ => null,
+        };
     }
 
     // "Price: 2 findings not shown, 1 blocking the sale (needs pricing:read)".

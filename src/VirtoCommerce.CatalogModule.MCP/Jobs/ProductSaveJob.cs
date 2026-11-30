@@ -73,6 +73,9 @@ public class ProductSaveJob(
     protected virtual async Task SaveBatchAsync(System.Security.Claims.ClaimsPrincipal user, CatalogStoreView view, (int Number, JsonElement Row)[] batch,
         ProductSaveResult result, IDictionary<string, int> refusedSkus, IList<string> changedIds)
     {
+        // The rows counted as refused: a batch that fails then counts only its other rows as failed.
+        var recorded = new HashSet<int>();
+
         try
         {
             var rows = await planner.PlanAsync(user, view, batch.Select(x => x.Row).ToList(), isApprovedRun: true, refusedSkus, batch.Select(x => x.Number).ToList());
@@ -82,6 +85,7 @@ public class ProductSaveJob(
                 result.Refused.Add(CreateNote(row.Number, row.Sku, string.Join(" ", row.GetErrors())));
                 result.RefusedCount++;
                 AddRefusedSku(refusedSkus, row.Sku, row.Number);
+                recorded.Add(row.Number);
             }
 
             var saved = rows.Where(x => !x.IsRefused).ToList();
@@ -96,7 +100,7 @@ public class ProductSaveJob(
         {
             logger.LogError(ex, "A batch of save_products in store {StoreId} failed", view.Store.Id);
 
-            foreach (var (number, row) in batch)
+            foreach (var (number, row) in batch.Where(x => !recorded.Contains(x.Number)))
             {
                 var sku = GetText(row, "sku");
                 result.Failed.Add(CreateNote(number, sku, "Its batch of rows could not be saved; send the same call again to finish the job."));

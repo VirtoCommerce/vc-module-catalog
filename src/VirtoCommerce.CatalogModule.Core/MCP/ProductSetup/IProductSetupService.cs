@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.StoreModule.Core.Model;
 
@@ -21,6 +22,10 @@ public interface IProductSetupService
     // What keeps the products from being bought in the store, from every part that checks. A part whose check fails gives
     // one critical finding per product.
     Task<IList<McpFinding>> CheckAsync(Store store, IList<string> productIds);
+
+    // The same check of the products as given, such as copies a tool changed to see what a change would leave: each one read
+    // with what ProductResponseGroup reads, and the search index read for them as it holds them now.
+    Task<IList<McpFinding>> CheckAsync(Store store, IList<CatalogProduct> products);
 
     // Whether a finding keeps the product from being bought.
     bool BlocksSale(McpFinding finding);

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.SearchModule.Core.Model;
@@ -133,6 +134,29 @@ public class ProductSetupServiceTests
         Assert.Empty(catalogs.LinkedFrom[CatalogX]);
     }
 
+    // The products as given are checked, such as a copy a tool made active; the parts check copies of them, so the given
+    // products stay as they are.
+    [Fact]
+    public async Task CheckAsync_TheProductsAsGiven_AreChecked_AndKeptAsTheyAre()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        await using var provider = CreateServices(data, services => services.AddSingleton<IProductSetupPart>(new RenamingCheckPart()));
+        var service = provider.GetRequiredService<IProductSetupService>();
+        var store = data.Stores.First(x => x.Id == StoreX);
+        var planned = (await provider.GetRequiredService<IItemService>().GetAsync([OldPrinter], ProductSetupService.ProductResponseGroup.ToString())).Single();
+        planned.IsActive = true;
+
+        // Act
+        var saved = await service.CheckAsync(store, [OldPrinter]);
+        var asGiven = await service.CheckAsync(store, [planned]);
+
+        // Assert
+        Assert.Contains(saved, x => x.Id == CatalogProductSetupPart.FindingIds.Inactive);
+        Assert.DoesNotContain(asGiven, x => x.Id == CatalogProductSetupPart.FindingIds.Inactive);
+        Assert.Equal("Old printer", planned.Name);
+    }
+
     private static ServiceProvider CreateServices(CatalogToolsTestData data, Action<IServiceCollection> configure = null)
     {
         var services = new ServiceCollection();
@@ -151,5 +175,25 @@ public class ProductSetupServiceTests
         public Task<IndexingResult> IndexAsync(string documentType, IList<IndexDocument> documents) => throw new NotSupportedException();
 
         public Task<IndexingResult> RemoveAsync(string documentType, IList<IndexDocument> documents) => throw new NotSupportedException();
+    }
+
+    // A part that changes the products of its context in place, as the context allows.
+    private sealed class RenamingCheckPart : IProductSetupCheck
+    {
+        public string Name => "renaming";
+
+        public string Title => "Renaming";
+
+        public McpSetupPermissions Permissions { get; } = new();
+
+        public Task<IList<McpFinding>> CheckAsync(ProductSetupContext context)
+        {
+            foreach (var product in context.Products)
+            {
+                product.Name = "Renamed";
+            }
+
+            return Task.FromResult<IList<McpFinding>>([]);
+        }
     }
 }

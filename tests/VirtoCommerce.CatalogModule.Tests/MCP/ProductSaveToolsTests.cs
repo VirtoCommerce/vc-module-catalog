@@ -423,6 +423,23 @@ public class ProductSaveToolsTests
         Assert.Equal(2, context.Reports.Count);
     }
 
+    // A batch that fails counts the rows it refused once, as refused.
+    [Fact]
+    public async Task Job_ABatchThatFails_CountsTheRowsItRefusedOnce()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        data.FailingSaves.Add("N-1");
+        object[] rows = [new { sku = "N-1", name = "Product 1", category = "Printers" }, new { sku = "BAD-1", category = "Printers" }];
+
+        // Act
+        var context = await RunJobAsync(data, rows);
+
+        // Assert
+        Assert.Equal((1, 1), (Count(context.Result, "refused_count"), Count(context.Result, "failed_count")));
+        Assert.Equal("N-1", GetText(Assert.Single(context.Result.GetProperty("failed").EnumerateArray()), "sku"));
+    }
+
     // A variation is saved after its parent, also when its row comes first; a variation of a refused parent is refused.
     [Fact]
     public async Task Job_AVariation_IsSavedWithItsParent_OrRefusedWithIt()

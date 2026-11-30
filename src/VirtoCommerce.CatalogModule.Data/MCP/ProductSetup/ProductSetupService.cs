@@ -98,6 +98,17 @@ public class ProductSetupService(
         return await RunChecksAsync(context);
     }
 
+    public virtual async Task<IList<McpFinding>> CheckAsync(Store store, IList<CatalogProduct> products)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(products);
+
+        // Copies, which a part may change in place: the caller's products stay as they are.
+        var context = await CreateCheckContextAsync(store, products.Select(x => x.CloneTyped()).ToList());
+
+        return await RunChecksAsync(context);
+    }
+
     // A critical finding blocks the sale, whatever the case of its severity.
     public virtual bool BlocksSale(McpFinding finding)
     {
@@ -169,15 +180,22 @@ public class ProductSetupService(
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(productIds);
 
+        var ids = productIds.Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // Copies, which a part may change in place.
+        IList<CatalogProduct> products = ids.Count == 0 ? [] : await itemService.GetAsync(ids, ProductResponseGroup.ToString());
+
+        return await CreateCheckContextAsync(store, products);
+    }
+
+    // The context of a check: the products, and what the search index holds for them.
+    protected virtual async Task<ProductSetupContext> CreateCheckContextAsync(Store store, IList<CatalogProduct> products)
+    {
         var storeCatalogs = await GetStoreCatalogsAsync(store);
         var context = AbstractTypeFactory<ProductSetupContext>.TryCreateInstance();
         context.Store = store.CloneTyped();
         context.StoreCatalog = storeCatalogs.StoreCatalog;
         context.Catalogs = storeCatalogs.Catalogs;
-
-        var ids = productIds.Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        // Copies, which a part may change in place.
-        context.Products = ids.Count == 0 ? [] : await itemService.GetAsync(ids, ProductResponseGroup.ToString());
+        context.Products = products;
         context.Index = await GetIndexStatesAsync(context);
 
         return context;

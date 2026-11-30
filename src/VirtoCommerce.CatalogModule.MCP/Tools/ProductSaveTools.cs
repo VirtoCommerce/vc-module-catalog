@@ -179,19 +179,12 @@ public class ProductSaveTools(
         return preview;
     }
 
-    protected virtual async Task<string> GetSoldByAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows, bool dryRun)
+    // The approved run's answer is kept for the requester: stores are counted, never named.
+    protected virtual Task<string> GetSoldByAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows, bool dryRun)
     {
-        var storesByCatalog = await reach.GetStoresByCatalogAsync();
         var catalogIds = rows.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
 
-        if (!dryRun)
-        {
-            // The approved run's answer is kept for the requester: stores are counted, never named.
-            var count = catalogIds.SelectMany(x => storesByCatalog.TryGetValue(x, out var stores) ? stores : []).Select(x => x.Id).Distinct().Count();
-            return count == 1 ? "The products are sold by 1 store." : $"The products are sold by {count} stores.";
-        }
-
-        return string.Join(" ", catalogIds.Select(x => reach.Describe(user, storesByCatalog, x)));
+        return reach.DescribeProductStoresAsync(user, catalogIds, isApprovedRun: !dryRun);
     }
 
     protected static ProductRowNote CreateNote(ProductSetupRow row)
