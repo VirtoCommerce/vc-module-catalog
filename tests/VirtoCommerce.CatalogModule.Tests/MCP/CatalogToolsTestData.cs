@@ -42,10 +42,10 @@ public class CatalogToolsTestData
 
     public List<Category> Categories { get; } =
     [
-        new() { Id = PrintersX, Name = "Printers", CatalogId = CatalogX, IsActive = true },
-        new() { Id = LaserX, Name = "Laser", CatalogId = CatalogX, ParentId = PrintersX, IsActive = true },
-        new() { Id = ToolsY, Name = "LEAK-Y Tools", CatalogId = CatalogY, IsActive = true },
-        new() { Id = OfficeV, Name = "Office", CatalogId = CatalogV, IsActive = true },
+        new() { Id = PrintersX, Code = "printers", Name = "Printers", CatalogId = CatalogX, IsActive = true },
+        new() { Id = LaserX, Code = "laser", Name = "Laser", CatalogId = CatalogX, ParentId = PrintersX, IsActive = true },
+        new() { Id = ToolsY, Code = "LEAK-Y-tools", Name = "LEAK-Y Tools", CatalogId = CatalogY, IsActive = true },
+        new() { Id = OfficeV, Code = "office", Name = "Office", CatalogId = CatalogV, IsActive = true },
     ];
 
     // Category links: the source category (ListEntryId) shown inside the target catalog or category.
@@ -68,6 +68,22 @@ public class CatalogToolsTestData
         CreateStore(StoreY, "Store Y", CatalogY),
         CreateStore(StoreV, "Store V", CatalogV),
     ];
+
+    // The properties of the catalogs and their categories, the values of the dictionary ones, and values set on products.
+    public List<Property> Properties { get; } = [];
+
+    public List<PropertyDictionaryItem> DictionaryItems { get; } = [];
+
+    public List<TestPropertyValue> PropertyValues { get; } = [];
+
+    // Every write the services were asked for, in order: "save categories Inkjet", "delete property color, values".
+    public List<string> Writes { get; } = [];
+
+    // The search provider the installation is configured with.
+    public string SearchProvider { get; set; } = "Lucene";
+
+    // Names whose save fails, as a database error would.
+    public HashSet<string> FailingSaves { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     // Products the search index has no document of.
     public HashSet<string> NotIndexed { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -119,12 +135,31 @@ public class CatalogToolsTestData
             .ToList();
     }
 
-    // The fields of a product's index document, as ProductDocumentBuilder writes them.
+    // The fields of a product's index document, as ProductDocumentBuilder writes them: a property's values under its name in
+    // lower case.
     public Dictionary<string, List<object>> GetIndexDocument(CatalogProduct product)
     {
         var outlines = GetOutlines(product);
         var visible = product.IsActive == true && IsActive(GetCategory(product.CategoryId));
+        var document = CreateIndexDocument(product, outlines, visible);
 
+        foreach (var value in PropertyValues.Where(x => x.ItemId == product.Id))
+        {
+            var field = value.Name.ToLowerInvariant();
+
+            if (!document.TryGetValue(field, out var values))
+            {
+                document[field] = values = [];
+            }
+
+            values.Add(value.Value);
+        }
+
+        return document;
+    }
+
+    private Dictionary<string, List<object>> CreateIndexDocument(CatalogProduct product, IList<Outline> outlines, bool visible)
+    {
         return new Dictionary<string, List<object>>(StringComparer.OrdinalIgnoreCase)
         {
             ["__outline"] = outlines.SelectMany(ExpandOutline).Distinct().Cast<object>().ToList(),

@@ -12,7 +12,7 @@ using VirtoCommerce.SearchModule.Core.Services;
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
 // A store's products in the search index, as one user may see them, in the index's own terms, so that every figure is
-// one query whose cost does not grow with the catalog: a count asks for no document (Take = 0), and a list for one page.
+// one query whose cost does not grow with the catalog: a count asks for one document (Take = 1), and a list for one page.
 // The products are those the storefront can reach from the store's catalog (__outline), products and not variations, of
 // a catalog the user may read and of none the user may not read: the index lists a product under every catalog that
 // links it, so a product of a catalog the user may not read, linked into a readable one, is left out.
@@ -38,7 +38,8 @@ public class StoreProductIndex(ISearchProvider searchProvider)
         var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
         request.Filter = GetFilters(view, outline).Append(filter).Where(x => x != null).ToList().And();
         request.Skip = 0;
-        request.Take = 0;
+        // One document, not none: the Elasticsearch provider of NEST counts past 10,000 only when a document is asked for.
+        request.Take = 1;
 
         var response = await searchProvider.SearchAsync(KnownDocumentTypes.Product, request);
 

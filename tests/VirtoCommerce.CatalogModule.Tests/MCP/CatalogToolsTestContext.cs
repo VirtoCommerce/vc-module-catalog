@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,8 @@ using VirtoCommerce.CatalogModule.Data.Authorization;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.Model;
 using VirtoCommerce.CatalogModule.Data.Repositories;
+using VirtoCommerce.CatalogModule.Data.Services;
+using VirtoCommerce.CatalogModule.Data.Validation;
 using VirtoCommerce.CatalogModule.MCP;
 using VirtoCommerce.CatalogModule.Web.Authorization;
 using VirtoCommerce.MCP.Core.Models;
@@ -31,6 +34,7 @@ using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.JsonConverters;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Settings;
+using VirtoCommerce.SearchModule.Core.Model;
 using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Model.Search;
@@ -65,6 +69,32 @@ public static class CatalogToolsTestContext
         var user = McpTestUser.Create($"manager-of-{catalogId}").WithPermissions("catalog:access", "store:read");
 
         foreach (var permission in CatalogReadPermissions)
+        {
+            user.WithScopedPermission(permission, CatalogScope, catalogId);
+        }
+
+        return user;
+    }
+
+    // What building a catalog needs besides reading it; the category and product permissions fall back to these.
+    public static readonly string[] BuildPermissions = ["catalog:update", "catalog:delete", "catalog:categories:create"];
+
+    // The permissions that cannot be limited to catalogs.
+    public static readonly string[] GlobalPropertyPermissions = ["catalog:metadata-property:edit", "catalog:dictionary-property:edit"];
+
+    // The catalog manager role's catalog permissions, granted globally.
+    public static ClaimsPrincipal CatalogBuilder()
+    {
+        return McpTestUser.Create("catalog-builder").WithPermissions(["catalog:access", "store:read", .. CatalogReadPermissions, .. BuildPermissions,
+            .. GlobalPropertyPermissions]);
+    }
+
+    // The same, every permission that can be limited limited to one catalog.
+    public static ClaimsPrincipal BuilderOf(string catalogId)
+    {
+        var user = McpTestUser.Create($"builder-of-{catalogId}").WithPermissions(["catalog:access", "store:read", .. GlobalPropertyPermissions]);
+
+        foreach (var permission in CatalogReadPermissions.Concat(BuildPermissions))
         {
             user.WithScopedPermission(permission, CatalogScope, catalogId);
         }
@@ -113,10 +143,18 @@ public static class CatalogToolsTestContext
         services.AddSingleton(CreateItemService(data));
         services.AddSingleton(CreateProductSearchService(data));
         services.AddSingleton(CreateLinkSearchService(data));
-        services.AddSingleton(Mock.Of<IPropertyDictionaryItemSearchService>(x =>
-            x.SearchAsync(It.IsAny<PropertyDictionaryItemSearchCriteria>(), It.IsAny<bool>()) == Task.FromResult(new PropertyDictionaryItemSearchResult())));
+        services.AddSingleton(CreatePropertyService(data));
+        services.AddSingleton(CreatePropertySearchService(data));
+        services.AddSingleton(CreateDictionaryItemService(data));
+        services.AddSingleton(CreateDictionaryItemSearchService(data));
         services.AddSingleton<Func<ICatalogRepository>>(() => CreateRepository(data));
         services.AddSingleton(CreateSettingsManager(eventIndexing, scheduledIndexing));
+        services.AddSingleton<IOptions<SearchOptions>>(_ => Options.Create(new SearchOptions { Provider = data.SearchProvider }));
+
+        // The platform's own checks and the mover REST's move uses, over the doubles.
+        services.AddSingleton<AbstractValidator<Property>, PropertyValidator>();
+        services.AddSingleton<AbstractValidator<CategoryPropertyValidationRequest>, CategoryPropertyNameValidator>();
+        services.AddTransient<ListEntryMover<Category>, CategoryMover>();
     }
 
     // The platform's JSON settings for permission scopes, which the catalog handler reads the scoped claims with: the
@@ -173,24 +211,182 @@ public static class CatalogToolsTestContext
         return searchService.Object;
     }
 
+    // A catalog with its own properties, as CatalogService loads it.
     private static ICatalogService CreateCatalogService(CatalogToolsTestData data)
     {
         var catalogService = new Mock<ICatalogService>();
         catalogService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
-            .ReturnsAsync((IList<string> ids, string _, bool _) => data.Catalogs.Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase)).Select(x => x.CloneTyped()).ToList());
+            .ReturnsAsync((IList<string> ids, string _, bool _) => data.Catalogs.Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase)).Select(x =>
+            {
+                var copy = x.CloneTyped();
+                copy.Properties = data.Properties.Where(p => p.CatalogId == x.Id && p.CategoryId == null).Select(p => p.CloneTyped()).ToList();
+
+                return copy;
+            }).ToList());
 
         return catalogService.Object;
     }
 
+    // Saves and deletions change the test data, so a repeated call meets what the first one saved; each is logged.
     private static ICategoryService CreateCategoryService(CatalogToolsTestData data)
     {
         var categoryService = new Mock<ICategoryService>();
         categoryService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
             .ReturnsAsync((IList<string> ids, string _, bool _) => data.Categories.Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase)).Select(x => LoadCategory(data, x)).ToList());
+        categoryService
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IList<Category>>()))
+            .Returns((IList<Category> categories) =>
+            {
+                foreach (var category in categories)
+                {
+                    category.Id ??= $"saved-{Guid.NewGuid():N}";
+                    var saved = category.CloneTyped();
+                    saved.Properties = null;
+                    saved.Outlines = null;
+                    saved.Parent = null;
+                    data.Categories.RemoveAll(x => x.Id == category.Id);
+                    data.Categories.Add(saved);
+                }
+
+                data.Writes.Add($"save categories {string.Join(", ", categories.Select(x => x.Name))}");
+
+                return Task.CompletedTask;
+            });
+        categoryService
+            .Setup(x => x.DeleteAsync(It.IsAny<IList<string>>(), It.IsAny<bool>()))
+            .Returns((IList<string> ids, bool _) =>
+            {
+                // As the database removes them: the subtree, its products, its properties, and the links into and out of it.
+                var subtree = data.Categories.Where(x => ids.Contains(x.Id) || IsUnder(data, x, ids)).Select(x => x.Id).ToList();
+                var products = data.Products.Where(x => subtree.Contains(x.CategoryId)).Select(x => x.Id).ToList();
+                data.Products.RemoveAll(x => products.Contains(x.Id));
+                data.Properties.RemoveAll(x => subtree.Contains(x.CategoryId));
+                data.CategoryLinks.RemoveAll(x => subtree.Contains(x.CategoryId) || subtree.Contains(x.ListEntryId) || products.Contains(x.ListEntryId));
+                data.Categories.RemoveAll(x => subtree.Contains(x.Id));
+                data.Writes.Add($"delete categories {string.Join(", ", ids)}");
+
+                return Task.CompletedTask;
+            });
 
         return categoryService.Object;
+    }
+
+    private static IPropertyService CreatePropertyService(CatalogToolsTestData data)
+    {
+        var propertyService = new Mock<IPropertyService>();
+        propertyService
+            .Setup(x => x.GetByIdsAsync(It.IsAny<IEnumerable<string>>()))
+            .ReturnsAsync((IEnumerable<string> ids) => data.Properties.Where(x => ids.Contains(x.Id)).Select(x => x.CloneTyped()).ToList());
+        propertyService
+            .Setup(x => x.GetAllCatalogPropertiesAsync(It.IsAny<string>()))
+            .ReturnsAsync((string catalogId) => data.Properties.Where(x => x.CatalogId == catalogId).Select(x => x.CloneTyped()).ToList());
+        propertyService
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IEnumerable<Property>>()))
+            .Returns((IEnumerable<Property> properties) =>
+            {
+                var list = properties.ToList();
+
+                if (list.Any(x => data.FailingSaves.Contains(x.Name)))
+                {
+                    throw new InvalidOperationException("The database is not reachable.");
+                }
+
+                foreach (var property in list)
+                {
+                    property.Id ??= $"saved-{Guid.NewGuid():N}";
+                    data.Properties.RemoveAll(x => x.Id == property.Id);
+                    data.Properties.Add(property.CloneTyped());
+                }
+
+                data.Writes.Add($"save properties {string.Join(", ", list.Select(x => x.Name))}");
+
+                return Task.CompletedTask;
+            });
+        propertyService
+            .Setup(x => x.DeleteAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<bool>()))
+            .Returns((IEnumerable<string> ids, bool doDeleteValues) =>
+            {
+                var removed = data.Properties.Where(x => ids.Contains(x.Id)).ToList();
+                data.Properties.RemoveAll(removed.Contains);
+                data.Writes.Add($"delete property {string.Join(", ", removed.Select(x => x.Name))}{(doDeleteValues ? " with its values" : string.Empty)}");
+
+                return Task.CompletedTask;
+            });
+
+        return propertyService.Object;
+    }
+
+    // The search CategoryPropertyNameValidator makes, by type, names, catalog, category and excluded value types.
+    private static IPropertySearchService CreatePropertySearchService(CatalogToolsTestData data)
+    {
+        var searchService = new Mock<IPropertySearchService>();
+        searchService
+            .Setup(x => x.SearchPropertiesAsync(It.IsAny<PropertySearchCriteria>()))
+            .ReturnsAsync((PropertySearchCriteria criteria) =>
+            {
+                var found = data.Properties
+                    .Where(x => criteria.PropertyTypes.IsNullOrEmpty() || criteria.PropertyTypes.Contains(x.Type.ToString()))
+                    .Where(x => criteria.PropertyNames.IsNullOrEmpty() || criteria.PropertyNames.Contains(x.Name))
+                    .Where(x => string.IsNullOrEmpty(criteria.CatalogId) || x.CatalogId == criteria.CatalogId)
+                    .Where(x => string.IsNullOrEmpty(criteria.CategoryId) || x.CategoryId == criteria.CategoryId)
+                    .Where(x => criteria.ExcludedPropertyValueTypes.IsNullOrEmpty() || !criteria.ExcludedPropertyValueTypes.Contains(x.ValueType))
+                    .ToList();
+
+                return new PropertySearchResult { TotalCount = found.Count, Results = found.Take(criteria.Take).Select(x => x.CloneTyped()).ToList() };
+            });
+
+        return searchService.Object;
+    }
+
+    private static IPropertyDictionaryItemService CreateDictionaryItemService(CatalogToolsTestData data)
+    {
+        var itemService = new Mock<IPropertyDictionaryItemService>();
+        itemService
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IList<PropertyDictionaryItem>>()))
+            .Returns((IList<PropertyDictionaryItem> items) =>
+            {
+                foreach (var item in items)
+                {
+                    item.Id ??= $"saved-{Guid.NewGuid():N}";
+                    data.DictionaryItems.Add(item.CloneTyped());
+                }
+
+                data.Writes.Add($"save values {string.Join(", ", items.Select(x => x.Alias))}");
+
+                return Task.CompletedTask;
+            });
+        itemService
+            .Setup(x => x.DeleteAsync(It.IsAny<IList<string>>(), It.IsAny<bool>()))
+            .Returns((IList<string> ids, bool _) =>
+            {
+                var removed = data.DictionaryItems.Where(x => ids.Contains(x.Id)).ToList();
+                data.DictionaryItems.RemoveAll(removed.Contains);
+                data.Writes.Add($"delete values {string.Join(", ", removed.Select(x => x.Alias))}");
+
+                return Task.CompletedTask;
+            });
+
+        return itemService.Object;
+    }
+
+    private static IPropertyDictionaryItemSearchService CreateDictionaryItemSearchService(CatalogToolsTestData data)
+    {
+        var searchService = new Mock<IPropertyDictionaryItemSearchService>();
+        searchService
+            .Setup(x => x.SearchAsync(It.IsAny<PropertyDictionaryItemSearchCriteria>(), It.IsAny<bool>()))
+            .ReturnsAsync((PropertyDictionaryItemSearchCriteria criteria, bool _) =>
+            {
+                var found = data.DictionaryItems
+                    .Where(x => criteria.PropertyIds.IsNullOrEmpty() || criteria.PropertyIds.Contains(x.PropertyId))
+                    .OrderBy(x => x.SortOrder)
+                    .ToList();
+
+                return new PropertyDictionaryItemSearchResult { TotalCount = found.Count, Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => x.CloneTyped()).ToList() };
+            });
+
+        return searchService.Object;
     }
 
     private static ICategorySearchService CreateCategorySearchService(CatalogToolsTestData data)
@@ -273,7 +469,8 @@ public static class CatalogToolsTestContext
         return searchService.Object;
     }
 
-    // The repository queries of the product setup: links by target and products by main product.
+    // The repository queries of the product setup and of the removal counts: links by source and target, products by
+    // category and main product, properties by category, property values by dictionary value.
     private static ICatalogRepository CreateRepository(CatalogToolsTestData data)
     {
         var categoryEntities = data.Categories.ToDictionary(x => x.Id, x => new CategoryEntity { Id = x.Id, CatalogId = x.CatalogId, ParentCategoryId = x.ParentId });
@@ -288,12 +485,27 @@ public static class CatalogToolsTestContext
                 TargetCategory = x.CategoryId == null ? null : categoryEntities[x.CategoryId],
             })
             .ToList();
-        var items = data.Products.Select(x => new ItemEntity { Id = x.Id, CatalogId = x.CatalogId, ParentId = x.MainProductId }).ToList();
+        var items = data.Products.Select(x => new ItemEntity { Id = x.Id, CatalogId = x.CatalogId, CategoryId = x.CategoryId, ParentId = x.MainProductId }).ToList();
+        var productLinks = data.CategoryLinks
+            .Where(x => x.ListEntryType == nameof(CatalogProduct))
+            .Select(x => new CategoryItemRelationEntity
+            {
+                ItemId = x.ListEntryId,
+                CatalogItem = items.First(item => item.Id == x.ListEntryId),
+                CategoryId = x.CategoryId,
+                Category = x.CategoryId == null ? null : categoryEntities[x.CategoryId],
+                CatalogId = x.CatalogId ?? data.GetCategory(x.CategoryId).CatalogId,
+            })
+            .ToList();
+        var properties = data.Properties.Select(x => new PropertyEntity { Id = x.Id, Name = x.Name, CatalogId = x.CatalogId, CategoryId = x.CategoryId }).ToList();
+        var propertyValues = data.PropertyValues.Select(x => new PropertyValueEntity { ItemId = x.ItemId, Name = x.Name, DictionaryItemId = x.DictionaryItemId }).ToList();
 
         var repository = new Mock<ICatalogRepository>();
         repository.Setup(x => x.CategoryLinks).Returns(categoryLinks.BuildMock());
-        repository.Setup(x => x.CategoryItemRelations).Returns(new List<CategoryItemRelationEntity>().BuildMock());
+        repository.Setup(x => x.CategoryItemRelations).Returns(productLinks.BuildMock());
         repository.Setup(x => x.Items).Returns(items.BuildMock());
+        repository.Setup(x => x.Properties).Returns(properties.BuildMock());
+        repository.Setup(x => x.PropertyValues).Returns(propertyValues.BuildMock());
         repository
             .Setup(x => x.GetAllChildrenCategoriesIdsAsync(It.IsAny<IList<string>>()))
             .ReturnsAsync((IList<string> ids) => data.Categories.Where(x => IsUnder(data, x, ids)).Select(x => x.Id).ToList());
@@ -317,13 +529,20 @@ public static class CatalogToolsTestContext
         return settingsManager.Object;
     }
 
-    // A copy of the category with its outlines and its parent, as CategoryService loads it.
+    // A copy of the category with its outlines, its parent and its properties, as CategoryService loads it: its own, and the
+    // ones of the categories above it and of its catalog, marked inherited.
     private static Category LoadCategory(CatalogToolsTestData data, Category category)
     {
         var copy = category.CloneTyped();
         copy.Outlines = data.GetOutlines(category);
-        copy.Properties = category.Properties?.ToList() ?? [];
         copy.Parent = category.ParentId == null ? null : LoadCategory(data, data.GetCategory(category.ParentId));
+        copy.Properties = data.Properties.Where(x => x.CategoryId == category.Id).Select(x => x.CloneTyped()).ToList();
+
+        foreach (var inherited in (copy.Parent?.Properties ?? data.Properties.Where(x => x.CatalogId == category.CatalogId && x.CategoryId == null)).Select(x => x.CloneTyped()))
+        {
+            inherited.IsInherited = true;
+            copy.Properties.Add(inherited);
+        }
 
         return copy;
     }

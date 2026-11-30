@@ -26,6 +26,12 @@ public class InMemoryProductIndex(CatalogToolsTestData data) : ISearchProvider
             throw new InvalidOperationException($"A request asked the index for {request.Take} documents.");
         }
 
+        // The Elasticsearch provider of NEST counts past 10,000 only when a document is asked for.
+        if (request.Take == 0)
+        {
+            throw new InvalidOperationException("A count asked the index for no document: Elasticsearch (NEST) stops counting at 10,000 then.");
+        }
+
         var documents = data.Products
             .Where(x => !data.NotIndexed.Contains(x.Id))
             .Select(x => (Id: x.Id, Fields: data.IndexedDocuments.TryGetValue(x.Id, out var indexed) ? indexed : data.GetIndexDocument(x)))
@@ -77,18 +83,33 @@ public class InMemoryProductIndex(CatalogToolsTestData data) : ISearchProvider
             TermFilter term => fields.TryGetValue(term.FieldName, out var values) &&
                 values.Any(v => term.Values.Contains(v.ToString(), term.FieldName == "__outline" ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase)),
             RangeFilter range => fields.TryGetValue(range.FieldName, out var values) && values.Any(v => range.Values.Any(r => InRange(v, r))),
+            // The text providers that keep texts as terms match any value with "*".
+            WildCardTermFilter { Value: "*" } wildcard => fields.TryGetValue(wildcard.FieldName, out var values) && values.Any(v => v is string),
             _ => throw new NotSupportedException($"The test index does not answer {filter.GetType().Name}."),
         };
     }
 
     private static bool InRange(object value, RangeFilterValue range)
     {
-        var date = (DateTime)value;
+        if (value is not DateTime date)
+        {
+            return InNumberRange(Convert.ToDecimal(value, CultureInfo.InvariantCulture), range);
+        }
+
         var lower = Parse(range.Lower);
         var upper = Parse(range.Upper);
 
         return (lower == null || (range.IncludeLower ? date >= lower : date > lower))
             && (upper == null || (range.IncludeUpper ? date <= upper : date < upper));
+    }
+
+    private static bool InNumberRange(decimal number, RangeFilterValue range)
+    {
+        var lower = string.IsNullOrEmpty(range.Lower) ? (decimal?)null : decimal.Parse(range.Lower, CultureInfo.InvariantCulture);
+        var upper = string.IsNullOrEmpty(range.Upper) ? (decimal?)null : decimal.Parse(range.Upper, CultureInfo.InvariantCulture);
+
+        return (lower == null || (range.IncludeLower ? number >= lower : number > lower))
+            && (upper == null || (range.IncludeUpper ? number <= upper : number < upper));
     }
 
     private static DateTime? Parse(string value)
