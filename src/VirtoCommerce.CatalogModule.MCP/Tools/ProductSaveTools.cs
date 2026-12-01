@@ -50,8 +50,10 @@ public class ProductSaveTools(
     [Description("Add and update products of a store by SKU, from rows of one format: a new SKU creates a product (it needs name and " +
         "category), an existing one changes only the fields its row names, so the same rows sent again change nothing. A row is " +
         "{ sku, name?, category?, parent_sku?, description?, descriptions?, properties?, active?, buyable?, track_inventory?, gtin?, " +
-        "vendor?, manufacturer_part_number?, images? }, and another installed part's section sits under its name, such as price or " +
-        "stock. category is a path as get_catalog_structure shows it, or an id; parent_sku makes the row a variation of that product; " +
+        "vendor?, manufacturer_part_number?, images? }; another installed part's section sits under its name: price is { list, sale?, " +
+        "tiers?: [ { quantity, list, sale? } ] } in the store's default currency (currency and price_list_id may be added; several " +
+        "currencies are a list of such objects), and stock is [ { quantity, fulfillment_center_id? } ], the store's main center when " +
+        "an entry names none. category is a path as get_catalog_structure shows it, or an id; parent_sku makes the row a variation of that product; " +
         "properties go by name; images name the files uploaded for the SKU with upload_product_image, in order; an empty text clears a " +
         "text field. expected_count is the number of rows the call holds: a call whose rows differ is refused. At most 5,000 rows a " +
         "call. With the client's hook installed (Catalog's README), give a JSON file of rows as products_file; otherwise send the rows " +

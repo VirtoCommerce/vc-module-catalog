@@ -660,13 +660,16 @@ public class ProductSaveToolsTests
         // Act
         var withoutPricing = await SaveAsync(harness, ProductManager(), StoreX, rows);
         var unknownField = await SaveAsync(harness, data.JobUser, StoreX, [new { sku = "X-100", price = new { colour = "red" } }]);
+        var wrongType = await SaveAsync(harness, data.JobUser, StoreX, [new { sku = "X-100", price = 99.5m }]);
         var planned = await SaveAsync(harness, data.JobUser, StoreX, plannedRows);
         var job = CreateJob<ProductSaveJob>(data, x => x.AddProductSetupPart<TestPricePart>());
         await job.Execute(Payload(jobRows), new TestJobContext(), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Contains("The price of SKU 'NEW-1' needs pricing:update, granted for every store: you do not have it.", withoutPricing.Error);
-        Assert.Contains("'price.colour' is not a field of a product row.", unknownField.Error);
+        // A section that cannot be read is refused with the shape its part gives it; Catalog's own fields are not (row 5 above).
+        Assert.Contains("'price.colour' is not a field of a product row. price: The product's list price: { \"list\": 99.50 }.", unknownField.Error);
+        Assert.Contains("'price' has a value of the wrong type. price: The product's list price: { \"list\": 99.50 }.", wrongType.Error);
         Assert.Equal(["category: -> Printers", "name: -> Inkjet 5", "price.list: -> 99.5"], GetChanges(planned.EnsureSucceeded().Json.GetProperty("rows")[0]));
         Assert.DoesNotContain("NEW-X", TestPricePart.Planned);
         var applied = Assert.Single(TestPricePart.Applied);

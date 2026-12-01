@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.Search.Indexing;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.Platform.Core.Common;
@@ -15,15 +16,16 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // one query whose cost does not grow with the catalog: a count asks for one document (Take = 1), and a list for one page.
 // The products are those the storefront can reach from the store's catalog (__outline), products and not variations, of
 // a catalog the user may read and of none the user may not read: the index lists a product under every catalog that
-// links it, so a product of a catalog the user may not read, linked into a readable one, is left out.
-public class StoreProductIndex(ISearchProvider searchProvider)
+// links it, so a product of a catalog the user may not read, linked into a readable one, is left out. The storefront's
+// own terms come from StorefrontProductIndex, which the store's readiness rule uses too.
+public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProductIndex storefront)
 {
-    public const string OutlineField = "__outline";
-    public const string CatalogField = "catalog";
-    public const string IsField = "is";
-    public const string StatusField = "status";
-    public const string StartDateField = "startdate";
-    public const string EndDateField = "enddate";
+    public const string OutlineField = StorefrontProductIndex.OutlineField;
+    public const string CatalogField = StorefrontProductIndex.CatalogField;
+    public const string IsField = StorefrontProductIndex.IsField;
+    public const string StatusField = StorefrontProductIndex.StatusField;
+    public const string StartDateField = StorefrontProductIndex.StartDateField;
+    public const string EndDateField = StorefrontProductIndex.EndDateField;
     public const string ModifiedDateField = "modifieddate";
     public const string NameSortField = "__sort";
 
@@ -73,31 +75,24 @@ public class StoreProductIndex(ISearchProvider searchProvider)
     // The products the storefront lists: visible, within their dates.
     public virtual IFilter GetListedFilter(DateTime now)
     {
-        return new[]
-        {
-            FiltersHelper.CreateTermFilter(StatusField, "visible"),
-            GetWithinDatesFilter(now),
-        }.And();
+        return storefront.GetListedFilter(now);
     }
 
     // Hidden: inactive, or under an inactive category.
     public virtual IFilter GetHiddenFilter()
     {
-        return FiltersHelper.CreateTermFilter(StatusField, "hidden");
+        return storefront.GetHiddenFilter();
     }
 
     // Not started yet, or ended.
     public virtual IFilter GetOutsideDatesFilter(DateTime now)
     {
-        return FiltersHelper.CreateDateRangeFilter(StartDateField, now, null, false, true)
-            .Or(FiltersHelper.CreateDateRangeFilter(EndDateField, null, now, false, true));
+        return storefront.GetOutsideDatesFilter(now);
     }
 
     public virtual IFilter GetWithinDatesFilter(DateTime now)
     {
-        // As the storefront and the catalog's own search ask for a date: started by now, ending after it.
-        return FiltersHelper.CreateDateRangeFilter(StartDateField, null, now, false, true)
-            .And(FiltersHelper.CreateDateRangeFilter(EndDateField, now, null, false, true));
+        return storefront.GetWithinDatesFilter(now);
     }
 
     // outline: a category's outline in the store's catalog, "catalog/category/...", or null for the whole catalog.
@@ -105,9 +100,8 @@ public class StoreProductIndex(ISearchProvider searchProvider)
     {
         var filters = new List<IFilter>
         {
-            // The index keeps outlines in lower case.
-            FiltersHelper.CreateTermFilter(OutlineField, (outline ?? view.StoreCatalog.Id).ToLowerInvariant()),
-            FiltersHelper.CreateTermFilter(IsField, "product"),
+            storefront.GetOutlineFilter(outline ?? view.StoreCatalog.Id),
+            storefront.GetProductFilter(),
             FiltersHelper.CreateTermFilter(CatalogField, view.ReadableCatalogs.Select(x => x.Id)),
         };
 

@@ -10,7 +10,8 @@ namespace VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 // and as the parts before it planned them.
 public interface IProductSetupSection : IProductSetupPart
 {
-    // The type a row's section of this part is read into; a field it does not have refuses the row.
+    // The type a row's section of this part is read into; a field it does not have refuses the row. Its [Description] names
+    // the section's shape, which the refusal of a section that cannot be read repeats, so the agent can write it.
     Type SectionType { get; }
 
     // One plan per row, in the rows' order, without side effects: what the row's section would change. A plan's error

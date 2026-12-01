@@ -10,9 +10,11 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Model.Search;
@@ -36,8 +38,20 @@ public class CatalogStoreSetupPartTests
     private readonly Mock<ICatalogService> _catalogService = new();
     private readonly Mock<IStoreService> _storeService = new();
 
+    // The products the storefront lists, by catalog id: a catalog not named here lists one; and the catalogs counted.
+    private readonly Dictionary<string, long> _listed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _counted = [];
+    private readonly Mock<StorefrontProductIndex> _storefrontIndex = new(Mock.Of<ISearchProvider>());
+
     public CatalogStoreSetupPartTests()
     {
+        _storefrontIndex
+            .Setup(x => x.CountListedAsync(It.IsAny<string>(), It.IsAny<DateTime>()))
+            .ReturnsAsync((string catalogId, DateTime _) =>
+            {
+                _counted.Add(catalogId);
+                return _listed.TryGetValue(catalogId, out var count) ? count : 1;
+            });
         _catalogService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
             .ReturnsAsync((IList<string> ids, string _, bool clone) => ids.Where(_saved.ContainsKey).Select(x => clone ? Copy(_saved[x]) : _saved[x]).ToList());
@@ -560,6 +574,36 @@ public class CatalogStoreSetupPartTests
         Assert.Empty(findingsWithSection);
     }
 
+    // A catalog the storefront lists no product of is critical, named in the evidence; a switch is checked on the catalog
+    // the store switches to.
+    [Fact]
+    public async Task CheckAsync_ACatalogTheStorefrontListsNoProductOf_IsCritical()
+    {
+        //Arrange
+        _saved[CatalogId] = new Catalog { Id = CatalogId, Name = "EU catalog", Languages = [new CatalogLanguage { LanguageCode = "de-DE", IsDefault = true }] };
+        _saved[MainId] = new Catalog { Id = MainId, Name = "Main", Languages = [new CatalogLanguage { LanguageCode = "de-DE", IsDefault = true }] };
+        _stores.Add(CreateStore());
+        _listed[CatalogId] = 0;
+        var switching = CreateContext(CreateStore());
+        switching.Plans[CatalogStoreSetupPart.PartName] = await CreatePart().PlanAsync(switching, new CatalogStoreSetupSection { Id = MainId });
+
+        //Act
+        var findings = await CreatePart().CheckAsync(CreateContext(CreateStore()));
+        var afterSwitch = await CreatePart().CheckAsync(switching);
+
+        //Assert
+        var finding = Assert.Single(findings);
+        Assert.Equal(("catalog-nothing-listed", McpFindingSeverities.Critical), (finding.Id, finding.Severity));
+        Assert.Equal("The storefront lists no product of the store's catalog", finding.Title);
+        Assert.Equal("The search index holds no product of the catalog 'EU catalog' that the storefront lists: a product, visible, within its dates.",
+            finding.Evidence);
+        Assert.Equal("Add products to the catalog, or make its products visible: active, under active categories, within their dates. When the " +
+            "catalog has such products, the search index lacks them: rebuild the product index on the Search index screen.", finding.Fix);
+        Assert.Null(finding.Screen);
+        Assert.Empty(afterSwitch);
+        Assert.Equal([CatalogId, MainId], _counted);
+    }
+
     [Fact]
     public async Task CheckAsync_FindsAMissingCatalog_ButNotOneThePlanCreates()
     {
@@ -903,12 +947,12 @@ public class CatalogStoreSetupPartTests
 
     private CatalogStoreSetupPart CreatePart()
     {
-        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings());
+        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
     }
 
     private BaseSkippingCatalogStoreSetupPart CreateBaseSkippingPart()
     {
-        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings());
+        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
     }
 
     private ICatalogSearchService CreateCatalogSearchService()

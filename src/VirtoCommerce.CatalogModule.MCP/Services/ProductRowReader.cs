@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -84,7 +86,8 @@ public class ProductRowReader(IProductSetupService setupService)
         return row;
     }
 
-    // A section read into its type; a value of the wrong type refuses the row with the field's path.
+    // A section read into its type; a value of the wrong type refuses the row with the field's path. The refusal of another
+    // part's section repeats the shape the part describes, so the agent can write it.
     protected virtual object ReadSection(ProductSetupRow row, string sectionName, JsonElement element, Type type)
     {
         try
@@ -98,10 +101,19 @@ public class ProductRowReader(IProductSetupService setupService)
             // The path of an unknown field may end with its name already.
             var parts = unknown == null || path?.EndsWith(unknown, StringComparison.Ordinal) == true ? new[] { sectionName, path } : [sectionName, path, unknown];
             var field = string.Join(".", parts.Where(x => !string.IsNullOrEmpty(x)));
+            var refusal = unknown != null ? $"'{field}' is not a field of a product row." : $"'{field}' has a value of the wrong type.";
+            var shape = GetSectionShape(sectionName, type);
 
-            row.Errors.Add(unknown != null ? $"'{field}' is not a field of a product row." : $"'{field}' has a value of the wrong type.");
+            row.Errors.Add(shape == null ? refusal : $"{refusal} {sectionName}: {shape}");
             return null;
         }
+    }
+
+    // The shape a part gives its section ([Description] on its SectionType); null for Catalog's own fields, which the tool's
+    // description lists, and for a part that gives none.
+    protected virtual string GetSectionShape(string sectionName, Type type)
+    {
+        return sectionName == null ? null : type.GetCustomAttribute<DescriptionAttribute>()?.Description;
     }
 
     // The field an unmapped-member error names ("The JSON property 'colour' could not be mapped ..."); null for another error.

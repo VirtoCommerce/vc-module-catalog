@@ -7,6 +7,7 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
@@ -31,7 +32,8 @@ public class CatalogStoreSetupPart(
     ICatalogSearchService catalogSearchService,
     IStoreService storeService,
     IStoreSearchService storeSearchService,
-    IStoreSetupFindings setupFindings)
+    IStoreSetupFindings setupFindings,
+    StorefrontProductIndex storefrontIndex)
     : IStoreSetupChoices, IStoreSetupState, IStoreSetupCheck, IStoreSetupSection
 {
     public const string PartName = "catalog";
@@ -96,8 +98,9 @@ public class CatalogStoreSetupPart(
         return section;
     }
 
-    // What is missing: the store's catalog, and the store's languages its catalog lacks. The catalog as the request plans
-    // it counts, so a change of the store's languages sent without the catalog section shows what its catalog would lack.
+    // What is missing: the store's catalog, the store's languages its catalog lacks, and products the storefront lists. The
+    // catalog as the request plans it counts, so a change of the store's languages sent without the catalog section shows
+    // what its catalog would lack, and a switch to another catalog is checked on that catalog.
     public virtual async Task<IList<McpFinding>> CheckAsync(StoreSetupContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -112,23 +115,52 @@ public class CatalogStoreSetupPart(
             return [CreateCatalogNotFoundFinding(store, context.IsNewStore)];
         }
 
+        var findings = new List<McpFinding>();
         var missing = GetMissingLanguages(catalog, store);
 
-        if (missing.Count == 0)
+        if (missing.Count > 0)
         {
-            return [];
+            // Fixed on the catalog, not on the store's screen: the fix says where.
+            var finding = CreateFinding(store, "catalog-lacks-store-languages", McpFindingSeverities.Warning,
+                "The store's catalog lacks some of the store's languages",
+                "Products cannot have names and descriptions in these languages, so customers see them in another one.",
+                $"Missing in the catalog '{catalog.Name}': {string.Join(", ", missing)}.",
+                $"Send the catalog section with the store's catalog id ({catalog.Id}): the catalog gains the store's languages. " +
+                    $"A person adds them in the back office too: Catalog > {catalog.Name}, Languages.");
+            finding.Screen = null;
+            findings.Add(finding);
         }
 
-        // Fixed on the catalog, not on the store's screen: the fix says where.
-        var finding = CreateFinding(store, "catalog-lacks-store-languages", McpFindingSeverities.Warning,
-            "The store's catalog lacks some of the store's languages",
-            "Products cannot have names and descriptions in these languages, so customers see them in another one.",
-            $"Missing in the catalog '{catalog.Name}': {string.Join(", ", missing)}.",
-            $"Send the catalog section with the store's catalog id ({catalog.Id}): the catalog gains the store's languages. " +
-                $"A person adds them in the back office too: Catalog > {catalog.Name}, Languages.");
+        var nothingListed = await CheckListedAsync(store, catalog);
+        if (nothingListed != null)
+        {
+            findings.Add(nothingListed);
+        }
+
+        return findings;
+    }
+
+    // The storefront lists no product of the store's catalog: customers find an empty store. One count of the search index,
+    // as the storefront lists products, whatever the catalog's size. Whether the listed products can be bought is each
+    // product's own check; the store's price and stock rules are Pricing's and Inventory's parts.
+    protected virtual async Task<McpFinding> CheckListedAsync(Store store, Catalog catalog)
+    {
+        if (await storefrontIndex.CountListedAsync(catalog.Id, DateTime.UtcNow) > 0)
+        {
+            return null;
+        }
+
+        // Fixed in the catalog, not on the store's screen.
+        var finding = CreateFinding(store, "catalog-nothing-listed", McpFindingSeverities.Critical,
+            "The storefront lists no product of the store's catalog",
+            "Customers find an empty store.",
+            $"The search index holds no product of the catalog '{catalog.Name}' that the storefront lists: a product, visible, " +
+                "within its dates.",
+            "Add products to the catalog, or make its products visible: active, under active categories, within their dates. " +
+                "When the catalog has such products, the search index lacks them: rebuild the product index on the Search index screen.");
         finding.Screen = null;
 
-        return [finding];
+        return finding;
     }
 
     // Plans without side effects. A new store: an existing catalog by its id, or a new, empty catalog by its name. An
