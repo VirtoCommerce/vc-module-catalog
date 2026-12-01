@@ -15,6 +15,7 @@ public static class CatalogMcpServiceCollectionExtensions
         services.AddTransient<CatalogChangeApplier>();
         services.AddTransient<CatalogChangePlanner>();
         services.AddTransient<CatalogDraftTree>();
+        services.AddTransient<CatalogLinkPlanner>();
         services.AddTransient<CatalogReach>();
         services.AddTransient<CatalogRemovalCounter>();
         services.AddTransient<CatalogTree>();

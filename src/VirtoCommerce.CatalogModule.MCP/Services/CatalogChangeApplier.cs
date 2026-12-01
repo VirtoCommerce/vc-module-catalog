@@ -11,11 +11,14 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// Applies a plan in order, as the back office saves the same changes: categories through ICategoryService and the mover
-// that REST's move uses, properties through IPropertyService, dictionary values through their service. Consecutive
-// additions are saved together; a failure stops the rest, and nothing is rolled back.
+// Applies a plan in order, as the back office saves the same changes: a catalog through ICatalogService, categories through
+// ICategoryService and the mover that REST's move uses, properties through IPropertyService, dictionary values through their
+// service, links with the linked categories and products, as the links API saves them. Consecutive additions are saved
+// together; a failure stops the rest, and nothing is rolled back.
 public class CatalogChangeApplier(
+    ICatalogService catalogService,
     ICategoryService categoryService,
+    IItemService itemService,
     IPropertyService propertyService,
     IPropertyDictionaryItemService dictionaryItemService,
     ListEntryMover<Category> categoryMover)
@@ -50,13 +53,15 @@ public class CatalogChangeApplier(
         return result;
     }
 
-    // Consecutive additions of categories, each after its parent's save, or of properties; any other change alone.
+    // Consecutive additions of categories, each after its parent's save, of properties, or consecutive changes of links; any
+    // other change alone.
     protected virtual IList<CatalogPlannedChange> TakeBatch(IList<CatalogPlannedChange> changes, int start)
     {
         var first = changes[start];
         var batch = new List<CatalogPlannedChange> { first };
 
-        if (first.Operation is not (CatalogChangeOperations.AddCategory or CatalogChangeOperations.AddProperty))
+        if (first.Operation is not (CatalogChangeOperations.AddCategory or CatalogChangeOperations.AddProperty or CatalogChangeOperations.AddLink or
+            CatalogChangeOperations.RemoveLink))
         {
             return batch;
         }
@@ -78,6 +83,9 @@ public class CatalogChangeApplier(
     {
         return batch[0].Operation switch
         {
+            CatalogChangeOperations.CreateCatalog => catalogService.SaveChangesAsync([batch[0].Catalog]),
+            CatalogChangeOperations.AddLink => SaveLinksAsync(batch, add: true),
+            CatalogChangeOperations.RemoveLink => SaveLinksAsync(batch, add: false),
             CatalogChangeOperations.AddCategory => AddCategoriesAsync(batch),
             CatalogChangeOperations.AddProperty => AddPropertiesAsync(batch),
             CatalogChangeOperations.RenameCategory => RenameCategoryAsync(batch[0]),
@@ -102,6 +110,52 @@ public class CatalogChangeApplier(
 
         // The save gives each category its id.
         await categoryService.SaveChangesAsync(categories);
+    }
+
+    // As the links API: the linked categories and products read with their links, each link added or removed, then one save
+    // of the categories and one of the products. A link into a category the call added names its id from that save.
+    protected virtual async Task SaveLinksAsync(IList<CatalogPlannedChange> batch, bool add)
+    {
+        var categoryIds = batch.Where(x => x.LinkedCategory != null).Select(x => x.LinkedCategory.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var productIds = batch.Where(x => x.LinkedProduct != null).Select(x => x.LinkedProduct.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var categories = categoryIds.Count == 0 ? [] : await categoryService.GetAsync(categoryIds, CategoryResponseGroup.WithLinks.ToString());
+        var products = productIds.Count == 0 ? [] : await itemService.GetAsync(productIds, (ItemResponseGroup.Links | ItemResponseGroup.ItemProperties).ToString());
+
+        foreach (var change in batch)
+        {
+            IHasLinks entry = change.LinkedCategory != null
+                ? categories.FirstOrDefault(x => x.Id.EqualsIgnoreCase(change.LinkedCategory.Id))
+                : products.FirstOrDefault(x => x.Id.EqualsIgnoreCase(change.LinkedProduct.Id));
+
+            if (entry == null)
+            {
+                throw new InvalidOperationException($"{change.Label}: what it links was not found: it was removed meanwhile.");
+            }
+
+            var link = AbstractTypeFactory<CategoryLink>.TryCreateInstance();
+            link.ListEntryId = entry.Id;
+            link.CatalogId = change.Catalog.Id;
+            link.CategoryId = change.Category.IsRoot ? null : change.Category.Category.Id;
+
+            if (add && !entry.Links.Contains(link))
+            {
+                entry.Links.Add(link);
+            }
+            else if (!add)
+            {
+                entry.Links.Remove(link);
+            }
+        }
+
+        if (products.Count > 0)
+        {
+            await itemService.SaveChangesAsync(products);
+        }
+
+        if (categories.Count > 0)
+        {
+            await categoryService.SaveChangesAsync(categories);
+        }
     }
 
     protected virtual async Task AddPropertiesAsync(IList<CatalogPlannedChange> batch)

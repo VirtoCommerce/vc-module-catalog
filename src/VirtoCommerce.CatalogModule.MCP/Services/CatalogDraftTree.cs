@@ -46,6 +46,22 @@ public class CatalogDraftTree(
         return draft;
     }
 
+    // The draft of a catalog the call creates: it has no categories, properties or links to read.
+    public virtual CatalogDraft CreateNew(ClaimsPrincipal user, Catalog catalog, bool isApprovedRun)
+    {
+        var draft = AbstractTypeFactory<CatalogDraft>.TryCreateInstance();
+        draft.User = user;
+        draft.Catalog = catalog;
+        draft.IsApprovedRun = isApprovedRun;
+        draft.IsNewCatalog = true;
+        draft.Root = AbstractTypeFactory<CatalogDraftCategory>.TryCreateInstance();
+        draft.Root.Key = string.Empty;
+        draft.Root.Children = [];
+        draft.Root.Properties = [];
+
+        return draft;
+    }
+
     // The categories under a category, or at the catalog's root, after the changes planned so far.
     public virtual async Task<IList<CatalogDraftCategory>> GetChildrenAsync(CatalogDraft draft, CatalogDraftCategory parent)
     {

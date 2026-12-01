@@ -27,4 +27,11 @@ public class CatalogDraft
 
     // The last key given to a category the call adds.
     public int LastNewKey { get; set; }
+
+    // create_virtual_catalog: the catalog is new, so the call reads none of its categories or links.
+    public bool IsNewCatalog { get; set; }
+
+    // The links the call adds (true) and removes (false) so far, by CatalogLinkPlanner.GetLinkKey, so a change sees the
+    // ones before it.
+    public IDictionary<string, bool> PlannedLinks { get; set; } = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 }

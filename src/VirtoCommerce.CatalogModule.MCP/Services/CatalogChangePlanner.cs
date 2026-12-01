@@ -24,6 +24,7 @@ public class CatalogChangePlanner(
     CatalogDraftTree draftTree,
     CatalogAccess access,
     CatalogRemovalCounter removalCounter,
+    CatalogLinkPlanner linkPlanner,
     ICatalogService catalogService,
     IPropertyService propertyService,
     IPropertyDictionaryItemSearchService dictionaryItemSearchService,
@@ -104,10 +105,61 @@ public class CatalogChangePlanner(
         return plan;
     }
 
+    // create_virtual_catalog: the new catalog, then its own categories level by level, then the links into them and into its
+    // root. Nothing is read of the new catalog, which does not exist yet.
+    public virtual async Task<CatalogChangePlan> PlanVirtualCatalogAsync(CatalogDraft draft, IList<VirtualCatalogCategory> categories,
+        IList<CatalogLinkRequest> rootLinks)
+    {
+        var plan = CreatePlan(draft);
+        var catalog = draft.Catalog;
+        var label = $"virtual catalog '{catalog.Name}'";
+        var create = CreateChange(plan, 0, CatalogChangeOperations.CreateCatalog, draft.Root, label);
+        create.Catalog = catalog;
+        create.Changes.Add(CreateRow(label, null, "created"));
+        create.Changes.Add(CreateRow($"{label}: languages", null,
+            string.Join(", ", catalog.Languages.OrderByDescending(x => x.IsDefault).Select(x => x.IsDefault ? $"{x.LanguageCode} (default)" : x.LanguageCode))));
+
+        var withLinks = new List<(CatalogDraftCategory Node, IList<CatalogLinkRequest> Links)> { (draft.Root, rootLinks ?? []) };
+        var level = (categories ?? []).Select(x => (Parent: draft.Root, Request: x)).ToList();
+
+        while (level.Count > 0)
+        {
+            var next = new List<(CatalogDraftCategory Parent, VirtualCatalogCategory Request)>();
+
+            foreach (var (parent, request) in level)
+            {
+                var node = await TryPlanAsync(plan, $"category '{JoinPath(parent.Path, request?.Name)}'", () => PlanVirtualCategoryAsync(plan, parent, request));
+
+                // A refused category is not set up, nor anything under it.
+                if (node == null)
+                {
+                    continue;
+                }
+
+                withLinks.Add((node, request.Links ?? []));
+                next.AddRange((request.Children ?? []).Select(x => (node, x)));
+            }
+
+            level = next;
+        }
+
+        foreach (var (node, links) in withLinks)
+        {
+            foreach (var link in links)
+            {
+                await TryPlanAsync(plan, $"a link into {draftTree.Describe(draft, node)}", () => PlanLinkAsync(plan, 0, node, link));
+            }
+        }
+
+        return plan;
+    }
+
     protected virtual Task<bool> PlanChangeAsync(CatalogChangePlan plan, CatalogChangeRequest change)
     {
         return change.Payload switch
         {
+            AddLinkChange x => PlanAddLinkAsync(plan, change.Number, x),
+            RemoveLinkChange x => PlanRemoveLinkAsync(plan, change.Number, x),
             AddCategoryChange x => PlanAddCategoryAsync(plan, change.Number, x),
             RenameCategoryChange x => PlanRenameCategoryAsync(plan, change.Number, x),
             MoveCategoryChange x => PlanMoveCategoryAsync(plan, change.Number, x),
@@ -117,6 +169,100 @@ public class CatalogChangePlanner(
             RemovePropertyChange x => PlanRemovePropertyAsync(plan, change.Number, x),
             _ => throw new McpException($"'{change.Operation}' is not an operation of apply_catalog_changes."),
         };
+    }
+
+    // An own category of a new virtual catalog: sibling names stay unique, ignoring case, so a path names one category.
+    protected virtual async Task<CatalogDraftCategory> PlanVirtualCategoryAsync(CatalogChangePlan plan, CatalogDraftCategory parent, VirtualCatalogCategory request)
+    {
+        var name = RequireName(request?.Name, "A category needs a name.");
+
+        await EnsureNameIsFreeAsync(plan.Draft, parent, name, except: null);
+
+        return await PlanNewCategoryAsync(plan, 0, parent, name);
+    }
+
+    protected virtual async Task<bool> PlanAddLinkAsync(CatalogChangePlan plan, int number, AddLinkChange request)
+    {
+        var into = string.IsNullOrWhiteSpace(request.Into) ? plan.Draft.Root : await FindCategoryAsync(plan.Draft, request.Into);
+        await PlanLinkAsync(plan, number, into, request);
+
+        return true;
+    }
+
+    // A category or product of a physical catalog linked into an own category of the virtual catalog, or into its root: the
+    // link permission on the linked object, as the links API checks it.
+    protected virtual async Task<CatalogPlannedChange> PlanLinkAsync(CatalogChangePlan plan, int number, CatalogDraftCategory into, CatalogLinkRequest request)
+    {
+        var draft = plan.Draft;
+        var source = await linkPlanner.ResolveAsync(draft.User, request);
+        var place = draftTree.Describe(draft, into);
+
+        if (await linkPlanner.IsLinkedAsync(draft, into, source))
+        {
+            throw new McpException($"It changes nothing: {source.Label} is linked into {place} already.");
+        }
+
+        var change = CreateChange(plan, number, CatalogChangeOperations.AddLink, into, $"{source.Label} into {place}");
+        change.Catalog = draft.Catalog;
+        change.LinkedCategory = source.Category;
+        change.LinkedProduct = source.Product;
+        change.Changes.Add(CreateRow($"{place}: link", null, await DescribeLinkAsync(draft, source)));
+
+        var permission = source.Category != null ? CatalogPermissions.CategoriesLink : CatalogPermissions.ProductsLink;
+        change.Permissions.Add(CreateNeed(permission, (object)source.Category ?? source.Product,
+            $"Your {permission} permission does not cover the catalog of {source.Label}."));
+
+        draft.PlannedLinks[linkPlanner.GetLinkKey(into, source)] = true;
+
+        return change;
+    }
+
+    // A link out of an own category of the virtual catalog, or out of its root: the linked object stays where it is. The
+    // delete permission on the linked object, as the links API checks it.
+    protected virtual async Task<bool> PlanRemoveLinkAsync(CatalogChangePlan plan, int number, RemoveLinkChange request)
+    {
+        var draft = plan.Draft;
+        var from = string.IsNullOrWhiteSpace(request.From) ? draft.Root : await FindCategoryAsync(draft, request.From);
+        var source = await linkPlanner.ResolveAsync(draft.User, request);
+        var place = draftTree.Describe(draft, from);
+        var key = linkPlanner.GetLinkKey(from, source);
+
+        if (draft.PlannedLinks.TryGetValue(key, out var added) && added)
+        {
+            throw new McpException($"{source.Label} is linked into {place} by this call: leave it out of add_link instead.");
+        }
+
+        if (!await linkPlanner.IsLinkedAsync(draft, from, source))
+        {
+            throw new McpException($"It changes nothing: {source.Label} is not linked into {place}.");
+        }
+
+        var change = CreateChange(plan, number, CatalogChangeOperations.RemoveLink, from, $"{source.Label} out of {place}");
+        change.Catalog = draft.Catalog;
+        change.LinkedCategory = source.Category;
+        change.LinkedProduct = source.Product;
+        change.Changes.Add(CreateRow($"{place}: link", await DescribeLinkAsync(draft, source), "removed"));
+
+        var permission = source.Category != null ? CatalogPermissions.CategoriesDelete : CatalogPermissions.ProductsDelete;
+        change.Permissions.Add(CreateNeed(permission, (object)source.Category ?? source.Product,
+            $"Removing a link needs {permission} on what it links, as the links API checks it: your permission does not cover the catalog of " +
+            $"{source.Label}."));
+
+        draft.PlannedLinks[key] = false;
+
+        return true;
+    }
+
+    // "category 'Printers > Inkjet' of catalog 'MFD': 12 products". The approved run's answer is kept for the requester, so it
+    // counts nothing of other catalogs.
+    protected virtual async Task<string> DescribeLinkAsync(CatalogDraft draft, CatalogLinkSource source)
+    {
+        if (source.Category == null || draft.IsApprovedRun)
+        {
+            return source.Label;
+        }
+
+        return $"{source.Label}: {Count(await linkPlanner.CountProductsAsync(source.Category), "product", "products")}";
     }
 
     // A category of the request: the one of that name under the same parent, or a new one.
@@ -272,6 +418,14 @@ public class CatalogChangePlanner(
         }
 
         var loss = await removalCounter.CountCategoryRemovalAsync(node.Key);
+
+        // A virtual catalog's own categories hold links, not products; products filed there through the API would be deleted.
+        if (plan.Draft.Catalog.IsVirtual && loss.Products.Values.Concat(loss.Variations.Values).Sum() > 0)
+        {
+            throw new McpException($"Products are filed under {label} in the virtual catalog itself, which only the API allows: removing it would " +
+                "delete them. A person moves them to a category of a physical catalog in the back office first.");
+        }
+
         var warnings = await GetCategoryRemovalWarningsAsync(plan.Draft, label, loss);
 
         var change = CreateChange(plan, number, CatalogChangeOperations.RemoveCategory, node, label);

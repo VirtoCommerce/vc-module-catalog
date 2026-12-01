@@ -13,8 +13,17 @@ public class CatalogPlannedChange
     // One of CatalogChangeOperations.
     public string Operation { get; set; }
 
-    // The category it adds, renames, moves or removes; for a property, the category that owns it, or the root.
+    // The category it adds, renames, moves or removes; for a property, the category that owns it, or the root; for a link,
+    // the own category of the virtual catalog it goes into or out of, or the root.
     public CatalogDraftCategory Category { get; set; }
+
+    // create_catalog: the new catalog; add_link and remove_link: the virtual catalog of the link.
+    public Catalog Catalog { get; set; }
+
+    // add_link and remove_link: the linked category or product, as saved.
+    public Category LinkedCategory { get; set; }
+
+    public CatalogProduct LinkedProduct { get; set; }
 
     // move_category: the parent before and after.
     public CatalogDraftCategory FromParent { get; set; }

@@ -18,14 +18,16 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 
-// Catalog's part of a store's setup: the catalog a store sells from. A new store gets a new, empty catalog by its name,
-// or sells from an existing catalog by its id, shared with the stores that already do. An existing store's catalog is
-// renamed by its name, or the store switches to another existing catalog by its id: this part saves the store's new
-// catalog id, as Store saves only its own fields of an existing store. Whenever the section is planned, the catalog gains
-// the store's languages it lacks, and never loses one. Store cannot create a catalog itself, as Catalog depends on Store:
-// Catalog registers this part in its Module.Initialize with AddStoreSetupPart.
+// Catalog's part of a store's setup: the catalog a store sells from, and the storefront's filters. A new store gets a
+// new, empty catalog by its name, or sells from an existing catalog by its id, shared with the stores that already do. An
+// existing store's catalog is renamed by its name, or the store switches to another existing catalog by its id: this part
+// saves the store's new catalog id, as Store saves only its own fields of an existing store. Whenever the section is
+// planned, the catalog gains the store's languages it lacks, and never loses one. The filters are the section's complete
+// list (CatalogStoreSetupFilters). Store cannot create a catalog itself, as Catalog depends on Store: Catalog registers
+// this part in its Module.Initialize with AddStoreSetupPart.
 // A plan names the permissions it needs (RequiredPermissions), whether or not the store is new: catalog:read when it
-// reads or shows a catalog, catalog:update when it changes one, and catalog:create when it creates one. A switch changes
+// reads or shows a catalog, catalog:update when it changes one, and catalog:create when it creates one; for the filters,
+// catalog:BrowseFilters:Read when it shows them and catalog:BrowseFilters:Update when it changes them. A switch changes
 // the store, which the setup's tools allow only with the store's update permission.
 public class CatalogStoreSetupPart(
     ICatalogService catalogService,
@@ -33,7 +35,8 @@ public class CatalogStoreSetupPart(
     IStoreService storeService,
     IStoreSearchService storeSearchService,
     IStoreSetupFindings setupFindings,
-    StorefrontProductIndex storefrontIndex)
+    StorefrontProductIndex storefrontIndex,
+    CatalogStoreSetupFilters storeFilters)
     : IStoreSetupChoices, IStoreSetupState, IStoreSetupCheck, IStoreSetupSection
 {
     public const string PartName = "catalog";
@@ -86,7 +89,9 @@ public class CatalogStoreSetupPart(
             .ToList();
     }
 
-    // The store's catalog by its id and name: copied into a new store's setup, the section reuses this catalog.
+    // The store's catalog by its id and name, and the storefront's filters: copied into a new store's setup, the section
+    // reuses this catalog and makes the same filters. A part's state has no user, so the filters show to whoever reads
+    // the part, as the storefront shows them to customers.
     public virtual async Task<object> GetStateAsync(Store store)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -94,6 +99,7 @@ public class CatalogStoreSetupPart(
         var section = AbstractTypeFactory<CatalogStoreSetupSection>.TryCreateInstance();
         section.Id = store.Catalog;
         section.Name = (await GetCatalogAsync(store.Catalog))?.Name;
+        section.Filters = await storeFilters.GetStateAsync(store);
 
         return section;
     }
@@ -165,7 +171,7 @@ public class CatalogStoreSetupPart(
 
     // Plans without side effects. A new store: an existing catalog by its id, or a new, empty catalog by its name. An
     // existing store: renames its catalog, or switches to another catalog by its id. In both, the catalog gains the
-    // store's languages it lacks.
+    // store's languages it lacks, and the filters sent are checked against the catalog as the plan leaves it.
     public virtual async Task<McpSetupPartPlan> PlanAsync(StoreSetupContext context, object section)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -187,14 +193,20 @@ public class CatalogStoreSetupPart(
             ? await PlanNewStoreAsync(plan, context.Store, id, name)
             : await PlanExistingStoreAsync(plan, context.Store, id, name);
 
+        // A catalog the plan refuses leaves nothing to check the filters against.
+        if (catalogSection.Filters != null && plan.Errors.Count == 0)
+        {
+            await PlanFiltersAsync(plan, context.Store, catalogSection.Filters);
+        }
+
         RequirePlannedPermissions(plan);
 
         return plan;
     }
 
     // The permissions of what the plan shows and ApplyAsync saves, named again after the planning steps, as an override of
-    // a step that skips base names none: catalog:read for an existing catalog, catalog:create for a new one, and
-    // catalog:update for a rename or added languages.
+    // a step that skips base names none: catalog:read for an existing catalog, catalog:create for a new one,
+    // catalog:update for a rename or added languages, and the filters' Read and Update for filters it changes.
     protected virtual void RequirePlannedPermissions(CatalogStoreSetupPlan plan)
     {
         if (plan.Catalog != null && !plan.IsNewCatalog)
@@ -211,15 +223,39 @@ public class CatalogStoreSetupPart(
         {
             plan.RequirePermission(Permissions.Update);
         }
+
+        if (plan.Filters != null)
+        {
+            plan.RequirePermission(CatalogPermissions.CatalogBrowseFiltersRead);
+            plan.RequirePermission(CatalogPermissions.CatalogBrowseFiltersUpdate);
+        }
+    }
+
+    // The section's filters, checked against the catalog the plan leaves to the store (CatalogStoreSetupFilters).
+    protected virtual Task PlanFiltersAsync(CatalogStoreSetupPlan plan, Store store, IList<CatalogStoreSetupFilter> filters)
+    {
+        return storeFilters.PlanAsync(plan, store, filters);
+    }
+
+    // Applies the catalog's plan, then saves the planned filters, so they name properties of the catalog the store sells
+    // from. A new store's row is saved by basics before this part, so its filters have a store to be saved in.
+    public virtual async Task ApplyAsync(StoreSetupContext context, McpSetupPartPlan plan)
+    {
+        var catalogPlan = (CatalogStoreSetupPlan)plan;
+
+        await ApplyCatalogAsync(context, catalogPlan);
+
+        if (catalogPlan.Filters != null)
+        {
+            await storeFilters.SaveAsync(context.Store.Id, catalogPlan.Filters);
+        }
     }
 
     // Creates the new catalog, or applies the plan to the catalog read again: its new name and the languages it gains, so a
     // change made since the plan stays. Then an existing store that switches is saved with its new catalog id, after the
     // catalog, so its customers never see the catalog without the store's languages. A repeat changes nothing.
-    public virtual async Task ApplyAsync(StoreSetupContext context, McpSetupPartPlan plan)
+    protected virtual async Task ApplyCatalogAsync(StoreSetupContext context, CatalogStoreSetupPlan catalogPlan)
     {
-        var catalogPlan = (CatalogStoreSetupPlan)plan;
-
         if (catalogPlan.Catalog == null)
         {
             return;
@@ -231,7 +267,7 @@ public class CatalogStoreSetupPart(
             return;
         }
 
-        var renamed = plan.Changes.Any(x => x.Field == NameField);
+        var renamed = catalogPlan.Changes.Any(x => x.Field == NameField);
 
         if (renamed || catalogPlan.AddedLanguages.Count > 0)
         {
@@ -249,7 +285,7 @@ public class CatalogStoreSetupPart(
         }
 
         // A new store's row is saved by basics, with the catalog id the plan gave it.
-        if (!context.IsNewStore && plan.Changes.Any(x => x.Field == StoreCatalogField))
+        if (!context.IsNewStore && catalogPlan.Changes.Any(x => x.Field == StoreCatalogField))
         {
             await SwitchStoreAsync(context.Store.Id, catalogPlan.Catalog.Id);
         }

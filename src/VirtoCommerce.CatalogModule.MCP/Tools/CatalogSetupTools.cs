@@ -10,6 +10,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
@@ -17,24 +18,29 @@ using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
 using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.StoreModule.Core.Model;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// A physical catalog's categories and properties: set up in one call, and changed afterwards. Both take the catalog by
-// its id, as a catalog may be shared by several stores, and both wait for approval; the preview says how many stores the
-// change reaches.
+// A catalog's categories, properties and links: a physical catalog's tree set up in one call and changed afterwards, and a
+// virtual catalog created from links and changed afterwards (CatalogSetupTools.Virtual.cs). Each takes the catalog by its
+// id, as a catalog may be shared by several stores, and waits for approval; the preview says how many stores the change
+// reaches.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
-public class CatalogSetupTools(
+public partial class CatalogSetupTools(
     CatalogAccess access,
     CatalogDraftTree draftTree,
     CatalogChangePlanner planner,
     CatalogChangeApplier applier,
     CatalogReach reach,
     CatalogBackOfficeLinks links,
-    ProductIndexingTexts indexingTexts)
+    ProductIndexingTexts indexingTexts,
+    CatalogLinkPlanner linkPlanner,
+    ICatalogSearchService catalogSearchService,
+    ISettingsManager settingsManager)
 {
     // The most categories and properties of one setup_catalog call, and changes of one apply_catalog_changes call: an
     // approved change runs within one request. The tools' descriptions name the same numbers; a test keeps them equal.
@@ -44,6 +50,26 @@ public class CatalogSetupTools(
 
     // The most applied changes a partial failure names.
     public const int MaxNamedChanges = 10;
+
+    // The actions of the previews and answers.
+    public const string SetupAction = "setup";
+    public const string ApplyAction = "apply";
+    public const string CreateVirtualAction = "create";
+    public const string ApplyVirtualAction = "apply_virtual";
+
+    // The operations each changes tool takes.
+    public static readonly IReadOnlyList<string> PhysicalOperations =
+    [
+        CatalogChangeOperations.AddCategory, CatalogChangeOperations.RenameCategory, CatalogChangeOperations.MoveCategory,
+        CatalogChangeOperations.RemoveCategory, CatalogChangeOperations.AddProperty, CatalogChangeOperations.ChangeProperty,
+        CatalogChangeOperations.RemoveProperty,
+    ];
+
+    public static readonly IReadOnlyList<string> VirtualOperations =
+    [
+        CatalogChangeOperations.AddCategory, CatalogChangeOperations.RenameCategory, CatalogChangeOperations.MoveCategory,
+        CatalogChangeOperations.RemoveCategory, CatalogChangeOperations.AddLink, CatalogChangeOperations.RemoveLink,
+    ];
 
     // Inputs are read with the names the agent sees. A field a node or a change does not have is refused, not ignored,
     // so a misspelled field never changes nothing silently.
@@ -81,7 +107,7 @@ public class CatalogSetupTools(
                 (plan.Warnings.Count > 0 ? $" {string.Join(" ", plan.Warnings)}" : string.Empty));
         }
 
-        return await RunAsync(user, "setup", plan, dryRun);
+        return await RunAsync(user, SetupAction, plan, dryRun);
     }
 
     [McpServerTool(Name = "apply_catalog_changes", ReadOnly = false, Destructive = true, Idempotent = false)]
@@ -104,11 +130,11 @@ public class CatalogSetupTools(
     {
         var user = context.User;
         var catalog = await GetPhysicalCatalogAsync(user, catalog_id);
-        var request = ReadChanges(changes);
+        var request = ReadChanges(changes, PhysicalOperations);
         var draft = await draftTree.CreateAsync(user, catalog, isApprovedRun: !dryRun);
         var plan = await planner.PlanChangesAsync(draft, request);
 
-        return await RunAsync(user, "apply", plan, dryRun);
+        return await RunAsync(user, ApplyAction, plan, dryRun);
     }
 
     // A physical catalog whose categories the user may read; one the user may not read is answered as an unknown one.
@@ -211,7 +237,7 @@ public class CatalogSetupTools(
         return result;
     }
 
-    protected virtual IList<CatalogChangeRequest> ReadChanges(List<JsonElement> changes)
+    protected virtual IList<CatalogChangeRequest> ReadChanges(List<JsonElement> changes, IReadOnlyList<string> operations)
     {
         if (changes.IsNullOrEmpty())
         {
@@ -229,26 +255,26 @@ public class CatalogSetupTools(
         for (var i = 0; i < changes.Count; i++)
         {
             var path = $"changes[{i}]";
-            var operations = changes[i].ValueKind == JsonValueKind.Object ? changes[i].EnumerateObject().ToList() : null;
+            var fields = changes[i].ValueKind == JsonValueKind.Object ? changes[i].EnumerateObject().ToList() : null;
 
-            if (operations?.Count != 1)
+            if (fields?.Count != 1)
             {
                 errors.Add($"{path}: a change is an object with one key, its operation, such as {{ \"rename_category\": {{ \"category\": " +
                     "\"Printers > Laser\", \"name\": \"Laser printers\" }} }}.");
                 continue;
             }
 
-            var operation = operations[0].Name.ToLowerInvariant();
-            var payloadType = GetPayloadType(operation);
+            var operation = fields[0].Name.ToLowerInvariant();
+            var payloadType = operations.Contains(operation) ? GetPayloadType(operation) : null;
 
             if (payloadType == null)
             {
-                errors.Add($"{path}: '{operations[0].Name}' is not an operation. The operations are add_category, rename_category, move_category, " +
-                    "remove_category, add_property, change_property and remove_property.");
+                errors.Add($"{path}: '{fields[0].Name}' is not an operation. The operations are {string.Join(", ", operations.Take(operations.Count - 1))} " +
+                    $"and {operations[^1]}.");
                 continue;
             }
 
-            var payload = Read(operations[0].Value, payloadType, $"{path}.{operation}", errors);
+            var payload = Read(fields[0].Value, payloadType, $"{path}.{operation}", errors);
 
             if (payload != null)
             {
@@ -280,6 +306,8 @@ public class CatalogSetupTools(
             CatalogChangeOperations.AddProperty => typeof(AddPropertyChange),
             CatalogChangeOperations.ChangeProperty => typeof(ChangePropertyChange),
             CatalogChangeOperations.RemoveProperty => typeof(RemovePropertyChange),
+            CatalogChangeOperations.AddLink => typeof(AddLinkChange),
+            CatalogChangeOperations.RemoveLink => typeof(RemoveLinkChange),
             _ => null,
         };
     }
@@ -349,7 +377,8 @@ public class CatalogSetupTools(
         var preview = AbstractTypeFactory<CatalogChangePreview>.TryCreateInstance();
         preview.Action = action;
         preview.ObjectType = "catalog";
-        preview.ObjectId = catalog.Id;
+        // A catalog the call creates gets its id when it is saved: a dry run's id is not the one it will have.
+        preview.ObjectId = plan.Draft.IsNewCatalog && dryRun ? null : catalog.Id;
         preview.ObjectName = catalog.Name;
         preview.DryRun = dryRun;
         preview.Summary = GetSummary(plan);
@@ -376,7 +405,7 @@ public class CatalogSetupTools(
 
         if (plan.Changes.Count > 1)
         {
-            preview.AddWarning(action == "setup"
+            preview.AddWarning(action == SetupAction
                 ? "Not a transaction: if a step fails, the steps before it stay applied; the answer says which, and the same call repeated finishes it."
                 : "Not a transaction: if a change fails, the changes before it stay applied; the answer says which.");
         }
@@ -386,7 +415,7 @@ public class CatalogSetupTools(
         preview.NextStep = dryRun
             ? "Show the user the changes and the warnings. A dry run is submitted by calling again without dryRun; the change then waits in " +
                 "Agent approvals."
-            : "Applied. get_catalog_structure shows the catalog's categories and properties.";
+            : GetAppliedNextStep(action, catalog);
 
         return preview;
     }
@@ -396,13 +425,16 @@ public class CatalogSetupTools(
     {
         var counts = new List<(string Verb, string Things)>
         {
+            ("creates", Count(plan, CatalogChangeOperations.CreateCatalog, "virtual catalog", "virtual catalogs")),
             ("adds", Count(plan, CatalogChangeOperations.AddCategory, "category", "categories")),
+            ("adds", Count(plan, CatalogChangeOperations.AddLink, "link", "links")),
             ("adds", Count(plan, CatalogChangeOperations.AddProperty, "property", "properties")),
             ("renames", Count(plan, CatalogChangeOperations.RenameCategory, "category", "categories")),
             ("moves", Count(plan, CatalogChangeOperations.MoveCategory, "category", "categories")),
             ("changes", Count(plan, CatalogChangeOperations.ChangeProperty, "property", "properties")),
             ("removes", Count(plan, CatalogChangeOperations.RemoveCategory, "category", "categories")),
             ("removes", Count(plan, CatalogChangeOperations.RemoveProperty, "property", "properties")),
+            ("removes", Count(plan, CatalogChangeOperations.RemoveLink, "link", "links")),
         };
         var parts = counts
             .Where(x => x.Things != null)
@@ -446,12 +478,31 @@ public class CatalogSetupTools(
         var notApplied = result.NotApplied.Count == 0
             ? string.Empty
             : $" Not applied: {result.NotApplied.Count} change{(result.NotApplied.Count == 1 ? string.Empty : "s")} after it.";
-        var repeat = action == "setup"
-            ? " Repeat the same call to finish it: what exists is left as it is."
-            : " Send the changes that were not applied again.";
+        var created = result.Applied.Any(x => x.Operation == CatalogChangeOperations.CreateCatalog);
+        var repeat = action switch
+        {
+            SetupAction => " Repeat the same call to finish it: what exists is left as it is.",
+            CreateVirtualAction when created => $" The virtual catalog exists, with id {plan.Draft.Catalog.Id}: send what was not applied with " +
+                "apply_virtual_catalog_changes.",
+            CreateVirtualAction => " The same call repeated tries again.",
+            _ => " Send the changes that were not applied again.",
+        };
+        var show = plan.Draft.Catalog.IsVirtual ? "get_virtual_catalog" : "get_catalog_structure";
 
         return $"Catalog '{plan.Draft.Catalog.Name}' is changed only in part. Applied: {applied}. Failed: {result.Failed.Label}: {result.Error}" +
-            $"{notApplied} Nothing was rolled back.{repeat} get_catalog_structure shows the catalog as it is now.";
+            $"{notApplied} Nothing was rolled back.{repeat} {show} shows the catalog as it is now.";
+    }
+
+    // What follows an applied change: a new virtual catalog is given to a store with store setup, which this tool never does.
+    protected virtual string GetAppliedNextStep(string action, Catalog catalog)
+    {
+        return action switch
+        {
+            CreateVirtualAction => $"Applied. Give the virtual catalog to a store with store setup: apply_store_setup with the section catalog: " +
+                $"{{ \"id\": \"{catalog.Id}\" }} for an existing store, or create_configured_store for a new one. The store's customers then browse it.",
+            ApplyVirtualAction => "Applied. get_virtual_catalog shows the catalog's categories and links.",
+            _ => "Applied. get_catalog_structure shows the catalog's categories and properties.",
+        };
     }
 
     protected virtual string CountStores(int count)

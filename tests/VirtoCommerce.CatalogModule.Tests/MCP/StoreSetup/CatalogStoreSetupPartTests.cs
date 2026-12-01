@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Moq;
+using VirtoCommerce.CatalogModule.Core;
 using VirtoCommerce.CatalogModule.Core.MCP.StoreSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
@@ -12,8 +13,10 @@ using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
+using VirtoCommerce.CatalogModule.Data.Search.BrowseFilters;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
 using VirtoCommerce.StoreModule.Core.Model;
@@ -24,7 +27,7 @@ using Xunit;
 namespace VirtoCommerce.CatalogModule.Tests.MCP.StoreSetup;
 
 [Trait("Category", "Unit")]
-public class CatalogStoreSetupPartTests
+public partial class CatalogStoreSetupPartTests
 {
     private const string CatalogId = "eu-catalog";
     private const string MainId = "main";
@@ -42,6 +45,10 @@ public class CatalogStoreSetupPartTests
     private readonly Dictionary<string, long> _listed = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _counted = [];
     private readonly Mock<StorefrontProductIndex> _storefrontIndex = new(Mock.Of<ISearchProvider>());
+
+    // The catalogs' properties by catalog id, and the measures by id.
+    private readonly Dictionary<string, List<Property>> _properties = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Measure> _measures = [];
 
     public CatalogStoreSetupPartTests()
     {
@@ -71,7 +78,7 @@ public class CatalogStoreSetupPartTests
             .Returns(Task.CompletedTask);
         _storeService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
-            .ReturnsAsync((IList<string> ids, string _, bool clone) => _stores.Where(x => ids.ContainsIgnoreCase(x.Id)).Select(x => clone ? x.CloneTyped() : x).ToList());
+            .ReturnsAsync((IList<string> ids, string _, bool clone) => _stores.Where(x => ids.ContainsIgnoreCase(x.Id)).Select(WithSettings).Select(x => clone ? x.CloneTyped() : x).ToList());
         _storeService
             .Setup(x => x.SaveChangesAsync(It.IsAny<IList<Store>>()))
             .Callback((IList<Store> stores) => stores.ToList().ForEach(x =>
@@ -947,12 +954,39 @@ public class CatalogStoreSetupPartTests
 
     private CatalogStoreSetupPart CreatePart()
     {
-        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
+        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object, CreateStoreFilters());
     }
 
     private BaseSkippingCatalogStoreSetupPart CreateBaseSkippingPart()
     {
-        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
+        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object, CreateStoreFilters());
+    }
+
+    // The filters as the module keeps them: the browse filter service in the store's settings, through the store service.
+    private CatalogStoreSetupFilters CreateStoreFilters()
+    {
+        var propertyService = new Mock<IPropertyService>();
+        propertyService
+            .Setup(x => x.GetAllCatalogPropertiesAsync(It.IsAny<string>()))
+            .ReturnsAsync((string catalogId) => _properties.GetValueOrDefault(catalogId) ?? []);
+        var measureService = new Mock<IMeasureService>();
+        measureService
+            .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync((IList<string> ids, string _, bool _) => ids.Where(_measures.ContainsKey).Select(x => _measures[x]).ToList());
+        var settingsManager = new Mock<ISettingsManager>();
+        settingsManager
+            .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.Search.DefaultAggregationSize.Name, It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync(new ObjectSettingEntry { Value = 25 });
+
+        return new CatalogStoreSetupFilters(propertyService.Object, new BrowseFilterService(_storeService.Object), measureService.Object, settingsManager.Object);
+    }
+
+    // A store as the store service returns it: with the settings registered for stores, the filters' one among them.
+    private static Store WithSettings(Store store)
+    {
+        store.Settings ??= [new ObjectSettingEntry(ModuleConstants.Settings.Search.FilteredBrowsing)];
+
+        return store;
     }
 
     private ICatalogSearchService CreateCatalogSearchService()

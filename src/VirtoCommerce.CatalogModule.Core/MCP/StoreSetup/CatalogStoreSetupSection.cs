@@ -1,10 +1,11 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 
 namespace VirtoCommerce.CatalogModule.Core.MCP.StoreSetup;
 
 // Catalog's section of a store's setup, as an agent fills it: "catalog": { "id": "main" } to sell from an existing
-// catalog, or "catalog": { "name": "EU catalog" } for a new one. The descriptions become the JSON schema that
-// get_store_setup_options shows.
+// catalog, or "catalog": { "name": "EU catalog" } for a new one, and the storefront's filters. The descriptions become
+// the JSON schema that get_store_setup_options shows.
 public class CatalogStoreSetupSection
 {
     [Description("Id of an existing catalog, as get_store_setup_options lists the catalogs; one that is not listed can " +
@@ -18,4 +19,10 @@ public class CatalogStoreSetupSection
         "creating a store or switching its catalog never renames one. For an existing store without another catalog's " +
         "id: renames the store's catalog.")]
     public string Name { get; set; }
+
+    [Description("The storefront's filters, the sidebar of its category and search pages: the complete list, in the " +
+        "order the storefront shows them; each property and each currency once. Left out, the filters stay as they are; " +
+        "[] removes them all. Settings the back office sets and a filter here does not carry, such as how a filter sorts " +
+        "its values, stay with the filter's property.")]
+    public IList<CatalogStoreSetupFilter> Filters { get; set; }
 }

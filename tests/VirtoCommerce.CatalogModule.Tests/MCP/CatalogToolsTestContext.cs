@@ -32,6 +32,7 @@ using VirtoCommerce.CatalogModule.Web.Authorization;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.MCP.Testing;
+using VirtoCommerce.Platform.Core;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.JsonConverters;
 using VirtoCommerce.Platform.Core.Security;
@@ -180,6 +181,7 @@ public static class CatalogToolsTestContext
         services.AddSingleton(CreateStoreService(data));
         services.AddSingleton(CreateStoreSearchService(data));
         services.AddSingleton(CreateCatalogService(data));
+        services.AddSingleton(CreateCatalogSearchService(data));
         services.AddSingleton(CreateCategoryService(data));
         services.AddSingleton(CreateCategorySearchService(data));
         services.AddSingleton(CreateItemService(data));
@@ -269,8 +271,38 @@ public static class CatalogToolsTestContext
 
                 return copy;
             }).ToList());
+        catalogService
+            .Setup(x => x.SaveChangesAsync(It.IsAny<IList<Catalog>>()))
+            .Returns((IList<Catalog> catalogs) =>
+            {
+                foreach (var catalog in catalogs)
+                {
+                    var stored = catalog.CloneTyped();
+                    stored.Properties = null;
+                    data.Catalogs.RemoveAll(x => x.Id == catalog.Id);
+                    data.Catalogs.Add(stored);
+                }
+
+                data.Writes.Add($"save catalogs {string.Join(", ", catalogs.Select(x => x.Name))}");
+
+                return Task.CompletedTask;
+            });
 
         return catalogService.Object;
+    }
+
+    private static ICatalogSearchService CreateCatalogSearchService(CatalogToolsTestData data)
+    {
+        var searchService = new Mock<ICatalogSearchService>();
+        searchService
+            .Setup(x => x.SearchAsync(It.IsAny<CatalogSearchCriteria>(), It.IsAny<bool>()))
+            .ReturnsAsync((CatalogSearchCriteria criteria, bool _) => new CatalogSearchResult
+            {
+                TotalCount = data.Catalogs.Count,
+                Results = data.Catalogs.Skip(criteria.Skip).Take(criteria.Take).Select(x => x.CloneTyped()).ToList(),
+            });
+
+        return searchService.Object;
     }
 
     // Saves and deletions change the test data, so a repeated call meets what the first one saved; each is logged.
@@ -287,7 +319,9 @@ public static class CatalogToolsTestContext
                 foreach (var category in categories)
                 {
                     category.Id ??= $"saved-{Guid.NewGuid():N}";
+                    SaveLinks(data, category.Id, nameof(Category), category.Links);
                     var saved = category.CloneTyped();
+                    saved.Links = null;
                     saved.Properties = null;
                     saved.Outlines = null;
                     saved.Parent = null;
@@ -474,7 +508,9 @@ public static class CatalogToolsTestContext
 
                 foreach (var product in products)
                 {
+                    SaveLinks(data, product.Id, nameof(CatalogProduct), product.Links);
                     var stored = product.CloneTyped();
+                    stored.Links = null;
                     stored.Catalog = null;
                     stored.Category = null;
                     stored.MainProduct = null;
@@ -559,6 +595,7 @@ public static class CatalogToolsTestContext
                 // As LinkSearchService: category ids match links into those categories; catalog ids only links into a root.
                 var found = data.CategoryLinks
                     .Where(x => x.ListEntryType.EqualsIgnoreCase(criteria.ObjectType))
+                    .Where(x => criteria.ObjectIds.IsNullOrEmpty() || criteria.ObjectIds.Contains(x.ListEntryId))
                     .Where(x => !criteria.CategoryIds.IsNullOrEmpty()
                         ? criteria.CategoryIds.Contains(x.CategoryId)
                         : criteria.CatalogIds.IsNullOrEmpty() || (criteria.CatalogIds.Contains(x.CatalogId) && x.CategoryId == null))
@@ -626,8 +663,32 @@ public static class CatalogToolsTestContext
         settingsManager
             .Setup(x => x.GetObjectSettingAsync(SearchSettings.IndexingJobs.CronExpression.Name, null, null))
             .ReturnsAsync(new ObjectSettingEntry(SearchSettings.IndexingJobs.CronExpression) { Value = "0/5 * * * *" });
+        settingsManager
+            .Setup(x => x.GetObjectSettingAsync(PlatformConstants.Settings.General.Languages.Name, null, null))
+            .ReturnsAsync(new ObjectSettingEntry(PlatformConstants.Settings.General.Languages) { AllowedValues = ["en-US", "de-DE", "fr-FR"] });
 
         return settingsManager.Object;
+    }
+
+    // The links of a category or product, as the services load them.
+    private static IList<CategoryLink> LoadLinks(CatalogToolsTestData data, string entryId, string entryType)
+    {
+        return data.CategoryLinks
+            .Where(x => x.ListEntryId == entryId && x.ListEntryType == entryType)
+            .Select(x => new CategoryLink { ListEntryId = x.ListEntryId, ListEntryType = x.ListEntryType, CatalogId = x.CatalogId, CategoryId = x.CategoryId })
+            .ToList();
+    }
+
+    // A save with links replaces the object's links; a save without them leaves them, as the services save links.
+    private static void SaveLinks(CatalogToolsTestData data, string entryId, string entryType, IList<CategoryLink> links)
+    {
+        if (links == null)
+        {
+            return;
+        }
+
+        data.CategoryLinks.RemoveAll(x => x.ListEntryId == entryId && x.ListEntryType == entryType);
+        data.CategoryLinks.AddRange(links.Select(x => new CategoryLink { ListEntryId = entryId, ListEntryType = entryType, CatalogId = x.CatalogId, CategoryId = x.CategoryId }));
     }
 
     // A copy of the category with its outlines, its parent and its properties, as CategoryService loads it: its own, and the
@@ -635,6 +696,7 @@ public static class CatalogToolsTestContext
     private static Category LoadCategory(CatalogToolsTestData data, Category category)
     {
         var copy = category.CloneTyped();
+        copy.Links = LoadLinks(data, category.Id, nameof(Category));
         copy.Outlines = data.GetOutlines(category);
         copy.Parent = category.ParentId == null ? null : LoadCategory(data, data.GetCategory(category.ParentId));
         copy.Properties = data.Properties.Where(x => x.CategoryId == category.Id).Select(x => x.CloneTyped()).ToList();
@@ -661,6 +723,7 @@ public static class CatalogToolsTestContext
     private static CatalogProduct LoadProduct(CatalogToolsTestData data, CatalogProduct product)
     {
         var copy = product.CloneTyped();
+        copy.Links = LoadLinks(data, product.Id, nameof(CatalogProduct));
         copy.Catalog = data.GetCatalog(product.CatalogId);
         copy.Category = LoadCategory(data, data.GetCategory(product.CategoryId));
         copy.Outlines = data.GetOutlines(product);
