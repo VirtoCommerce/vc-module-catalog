@@ -64,6 +64,25 @@ public class CatalogSetupToolsTests
         Assert.Contains("apply_catalog_changes", visible);
     }
 
+    // A preview row names up to 30 values of a dictionary property, else 20 and how many others.
+    [Theory]
+    [InlineData(30, "short_text, product, values: v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16, v17, v18, " +
+        "v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30")]
+    [InlineData(31, "short_text, product, values: v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16, v17, v18, " +
+        "v19, v20 and 11 more")]
+    public async Task SetupCatalog_APropertyOfManyValues_ListsUpTo30(int count, string expected)
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        object[] categories = [new { name = "Shelves", properties = new object[] { new { name = "shade", values = Enumerable.Range(1, count).Select(x => $"v{x:00}").ToArray() } } }];
+
+        // Act
+        var result = await SetupAsync(harness, CatalogBuilder(), CatalogX, categories);
+
+        // Assert
+        Assert.Equal(expected, GetTo(result.EnsureSucceeded().Json, "property 'shade' of category 'Shelves'"));
+    }
+
     [Fact]
     public async Task SetupCatalog_DryRun_PreviewsWhatIsNewAndSavesNothing()
     {

@@ -34,7 +34,8 @@ public class ProductActionTools(
     ProductActionPlanner planner,
     IMcpJobDispatcher jobDispatcher,
     CatalogReach reach,
-    ProductIndexingTexts indexingTexts)
+    ProductIndexingTexts indexingTexts,
+    ProductChangeExamples examples)
 {
     public const string DeleteToolName = "delete_products";
     public const string TakeOffSaleToolName = "take_products_off_sale";
@@ -42,10 +43,6 @@ public class ProductActionTools(
 
     // The most products a call names: the dry run plans all of them before the call answers.
     public const int MaxProducts = 5000;
-
-    // The refused products and the changed products a preview names.
-    public const int MaxRefusedShown = 20;
-    public const int MaxProductsShown = 10;
 
     [McpServerTool(Name = DeleteToolName, ReadOnly = false, Destructive = true, Idempotent = true)]
     [McpPermission(CatalogPermissions.Delete, StorePermissions.Read)]
@@ -120,10 +117,10 @@ public class ProductActionTools(
             throw new McpException(GetNothingToChangeMessage(rows));
         }
 
-        var preview = await CreatePreviewAsync(user, view, action, mode, plan, dryRun);
+        // The dry run answers with the preview, which the submitted change keeps; the approved run with the job handle alone.
         if (dryRun)
         {
-            return preview;
+            return await CreatePreviewAsync(user, view, action, mode, plan);
         }
 
         var payload = AbstractTypeFactory<ProductActionJobPayload>.TryCreateInstance();
@@ -138,7 +135,6 @@ public class ProductActionTools(
         var request = AbstractTypeFactory<McpJobRequest>.TryCreateInstance();
         request.Title = GetTitle(action, mode, skus.Length, view.Store.Name);
         request.TotalCount = skus.Length;
-        request.Preview = preview;
 
         return await jobDispatcher.EnqueueAsync<ProductActionJob>(context, payload, request);
     }
@@ -190,22 +186,26 @@ public class ProductActionTools(
             return "Nothing to change: the products are so already.";
         }
 
-        var named = string.Join(" ", refused.Take(MaxRefusedShown).Select(x => $"Row {x.Number}{GetSkuText(x)}: {string.Join(" ", x.GetErrors())}"));
-        var more = refused.Count > MaxRefusedShown ? $" And {refused.Count - MaxRefusedShown} more refused products." : string.Empty;
+        var shown = McpShortening.ShortenList(refused);
+        var named = string.Join(" ", shown.Select(GetRefusalText));
+        var more = refused.Count > shown.Count ? $" And {refused.Count - shown.Count} more refused products." : string.Empty;
         var others = refused.Count < rows.Count ? ", the others are so already" : string.Empty;
 
         return $"Nothing to change: {CountProducts(refused.Count)} refused{others}. {named}{more}";
     }
 
+    // The dry run's preview: what approval would change, as the requester may read it. The Agent approvals screen draws its
+    // warnings and its table: the summary with the products by category comes first, the table shows examples of the
+    // changed products, and the refused products follow with their reasons.
     protected virtual async Task<ProductActionPreview> CreatePreviewAsync(ClaimsPrincipal user, CatalogStoreView view, string action, string mode,
-        ProductActionPlan plan, bool dryRun)
+        ProductActionPlan plan)
     {
         var preview = AbstractTypeFactory<ProductActionPreview>.TryCreateInstance();
         preview.Action = action;
         preview.ObjectType = "Store";
         preview.ObjectId = view.Store.Id;
         preview.ObjectName = view.Store.Name;
-        preview.DryRun = dryRun;
+        preview.DryRun = true;
 
         var refused = plan.Rows.Where(x => x.IsRefused).ToList();
         var changed = plan.Rows.Where(x => !x.IsRefused && x.HasChanges).ToList();
@@ -216,19 +216,22 @@ public class ProductActionTools(
         preview.VariationCount = isDelete ? changed.Sum(x => GetVariationCount(plan, x)) : null;
         preview.ChangeCount = isDelete ? null : changed.Count;
         preview.UnchangedCount = isDelete ? null : plan.Rows.Count(x => !x.IsRefused && !x.HasChanges);
-        preview.Refused = refused.Take(MaxRefusedShown).Select(CreateNote).ToList();
-        preview.Products = changed.Take(MaxProductsShown).Select(x => CreateRow(plan, x, isDelete)).ToList();
-        preview.Summary = GetSummary(action, mode, preview);
+        preview.Summary = GetSummary(action, mode, preview, await examples.CountByCategoryAsync(view, changed, x => isDelete ? GetVariationCount(plan, x) : 0));
+        preview.Warnings.Add(preview.Summary);
 
         if (isDelete)
         {
             preview.Warnings.Add("Deleting cannot be undone: the products go with their variations, prices and stock.");
         }
 
+        examples.AddExamples(preview, changed, x => (x.Product.Name, GetAfter(action, mode, plan, x)));
+
         if (refused.Count > 0)
         {
+            var shown = McpShortening.ShortenList(refused);
             preview.Warnings.Add($"{CountProducts(refused.Count)} refused: approval {(isDelete ? "deletes" : "changes")} the others." +
-                (refused.Count > MaxRefusedShown ? $" The first {MaxRefusedShown} are named; the job's result names every one." : string.Empty));
+                (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
+            preview.Warnings.AddRange(shown.Select(GetRefusalText));
         }
 
         if (!isDelete)
@@ -237,11 +240,9 @@ public class ProductActionTools(
         }
 
         var catalogIds = changed.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
-        preview.SoldBy = await reach.DescribeProductStoresAsync(user, catalogIds, isApprovedRun: !dryRun);
+        preview.SoldBy = await reach.DescribeProductStoresAsync(user, catalogIds);
         preview.Storefront = await indexingTexts.GetIndexingSentenceAsync();
-        preview.NextStep = dryRun
-            ? "After approval a background job works through the products in batches; get_job_status follows it, and its result names every refused product."
-            : "A background job works through the products; get_job_status follows it.";
+        preview.NextStep = "After approval a background job works through the products in batches; get_job_status follows it, and its result names every refused product.";
 
         return preview;
     }
@@ -255,15 +256,17 @@ public class ProductActionTools(
             return null;
         }
 
-        var named = string.Join(", ", withVariations.Take(MaxRefusedShown).Select(x => $"{x.Sku} ({CountVariations(GetVariationCount(plan, x))})"));
-        var more = withVariations.Count > MaxRefusedShown ? $" and {withVariations.Count - MaxRefusedShown} more" : string.Empty;
+        var shown = McpShortening.ShortenList(withVariations);
+        var named = string.Join(", ", shown.Select(x => $"{x.Sku} ({CountVariations(GetVariationCount(plan, x))})"));
+        var more = withVariations.Count > shown.Count ? $" and {withVariations.Count - shown.Count} more" : string.Empty;
         var effect = action == ProductActions.TakeOffSale ? "so customers can still buy them" : "so the hidden ones stay hidden";
 
         return $"Products with variations the call does not name: {named}{more}. Each variation keeps its own state, {effect}: name their SKUs " +
             "too (get_product lists them).";
     }
 
-    protected virtual string GetSummary(string action, string mode, ProductActionPreview preview)
+    // "Deletes 165 products and their 135 variations. By category: Clothing > Jackets 84, Camping > Tents 24."
+    protected virtual string GetSummary(string action, string mode, ProductActionPreview preview, string categories)
     {
         var count = CountProducts(preview.DeleteCount ?? preview.ChangeCount ?? 0);
         var summary = action switch
@@ -274,6 +277,7 @@ public class ProductActionTools(
             ProductActions.TakeOffSale => $"Makes {count} not buyable: the storefront lists them.",
             _ => $"Puts {count} on sale.",
         };
+        summary += $" By category: {categories}.";
 
         if (preview.UnchangedCount > 0)
         {
@@ -301,28 +305,24 @@ public class ProductActionTools(
         };
     }
 
-    protected static ProductActionRow CreateRow(ProductActionPlan plan, ProductSetupRow row, bool isDelete)
+    // What happens to an example: "deleted, with 3 variations", "hidden", "not buyable" or "on sale".
+    protected virtual string GetAfter(string action, string mode, ProductActionPlan plan, ProductSetupRow row)
     {
-        var result = AbstractTypeFactory<ProductActionRow>.TryCreateInstance();
-        result.Row = row.Number;
-        result.Sku = row.Sku;
-        result.Name = row.Product.Name;
-        result.Changes = isDelete ? null : row.Plans[CatalogProductSetupPart.PartName].Changes;
-
         var variationCount = GetVariationCount(plan, row);
-        result.VariationCount = variationCount > 0 ? variationCount : null;
 
-        return result;
+        return action switch
+        {
+            ProductActions.Delete when variationCount > 0 => $"deleted, with {CountVariations(variationCount)}",
+            ProductActions.Delete => "deleted",
+            ProductActions.TakeOffSale when mode == ProductActions.Hidden => "hidden",
+            ProductActions.TakeOffSale => "not buyable",
+            _ => "on sale",
+        };
     }
 
-    protected static ProductRowNote CreateNote(ProductSetupRow row)
+    protected static string GetRefusalText(ProductSetupRow row)
     {
-        var note = AbstractTypeFactory<ProductRowNote>.TryCreateInstance();
-        note.Row = row.Number;
-        note.Sku = row.Sku;
-        note.Reason = string.Join(" ", row.GetErrors());
-
-        return note;
+        return $"Row {row.Number}{GetSkuText(row)}: {string.Join(" ", row.GetErrors())}";
     }
 
     protected static int GetVariationCount(ProductActionPlan plan, ProductSetupRow row)

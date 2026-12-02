@@ -491,10 +491,14 @@ public static class CatalogToolsTestContext
         var itemService = new Mock<IItemService>();
         itemService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
-            .ReturnsAsync((IList<string> ids, string responseGroup, bool _) => data.Products
-                .Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase))
-                .Select(x => LoadProduct(data, x, responseGroup))
-                .ToList());
+            .ReturnsAsync((IList<string> ids, string responseGroup, bool _) =>
+            {
+                data.ProductReads.Add(responseGroup);
+                return data.Products
+                    .Where(x => ids.Contains(x.Id, StringComparer.OrdinalIgnoreCase))
+                    .Select(x => LoadProduct(data, x, responseGroup))
+                    .ToList();
+            });
         // A save keeps copies of the products, as the database would, and is logged; a product whose SKU is in FailingSaves
         // fails the whole save.
         itemService
@@ -725,7 +729,7 @@ public static class CatalogToolsTestContext
         var copy = product.CloneTyped();
         copy.Links = LoadLinks(data, product.Id, nameof(CatalogProduct));
         copy.Catalog = data.GetCatalog(product.CatalogId);
-        copy.Category = LoadCategory(data, data.GetCategory(product.CategoryId));
+        copy.Category = product.CategoryId == null ? null : LoadCategory(data, data.GetCategory(product.CategoryId));
         copy.Outlines = data.GetOutlines(product);
         copy.MainProduct = product.MainProductId == null ? null : data.GetProduct(product.MainProductId);
 

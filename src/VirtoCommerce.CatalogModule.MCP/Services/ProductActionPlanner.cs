@@ -29,6 +29,10 @@ public class ProductActionPlanner(
     // The SKUs one product search looks up.
     public const int SkuBatchSize = 500;
 
+    // What a deletion's dry run reads of a product: its catalog, and its outlines, by which the preview counts the products
+    // by category. The approved run and the job read the catalog only.
+    public const string DeleteResponseGroup = $"{nameof(ItemResponseGroup.ItemInfo)},{nameof(ItemResponseGroup.Outlines)}";
+
     // The products of the names, each row at its place in the call (from 1): the product as found, with its catalog, or the
     // reason it is refused; the plan reads each product again. isApprovedRun: the answer is kept for the requester, so a
     // refusal names no catalog the call does not name.
@@ -71,7 +75,7 @@ public class ProductActionPlanner(
     {
         var plan = AbstractTypeFactory<ProductActionPlan>.TryCreateInstance();
         plan.Rows = rows;
-        await LoadAsync(action, rows);
+        await LoadAsync(action, rows, isApprovedRun);
 
         var planned = rows.Where(x => !x.IsRefused).ToList();
         var named = planned.Select(x => x.Product.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -101,7 +105,7 @@ public class ProductActionPlanner(
     }
 
     // The products of the rows as they are now, read with what the action needs; one deleted since it was found is refused.
-    protected virtual async Task LoadAsync(string action, IList<ProductSetupRow> rows)
+    protected virtual async Task LoadAsync(string action, IList<ProductSetupRow> rows, bool isApprovedRun)
     {
         var resolved = rows.Where(x => !x.IsRefused).ToList();
         if (resolved.Count == 0)
@@ -109,7 +113,7 @@ public class ProductActionPlanner(
             return;
         }
 
-        var products = (await itemService.GetAsync(resolved.Select(x => x.Product.Id).ToList(), GetResponseGroup(action)))
+        var products = (await itemService.GetAsync(resolved.Select(x => x.Product.Id).ToList(), GetResponseGroup(action, isApprovedRun)))
             .ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in resolved)
@@ -125,11 +129,16 @@ public class ProductActionPlanner(
         }
     }
 
-    // What the action reads of a product: a deletion needs its catalog only; a change of state saves the product, and the
-    // check reads what the storefront shows.
-    protected virtual string GetResponseGroup(string action)
+    // What the action reads of a product: a deletion its catalog, and in the dry run its outlines (DeleteResponseGroup); a
+    // change of state saves the product, and the check reads what the storefront shows.
+    protected virtual string GetResponseGroup(string action, bool isApprovedRun)
     {
-        return action == ProductActions.Delete ? nameof(ItemResponseGroup.ItemInfo) : ProductSetupService.ProductResponseGroup.ToString();
+        if (action == ProductActions.Delete)
+        {
+            return isApprovedRun ? nameof(ItemResponseGroup.ItemInfo) : DeleteResponseGroup;
+        }
+
+        return ProductSetupService.ProductResponseGroup.ToString();
     }
 
     // The products API's permission for the action.

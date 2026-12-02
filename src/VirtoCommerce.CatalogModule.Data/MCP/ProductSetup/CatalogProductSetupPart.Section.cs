@@ -9,6 +9,7 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.ListEntry;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 using CatalogSettings = VirtoCommerce.CatalogModule.Core.ModuleConstants.Settings;
@@ -22,12 +23,6 @@ public partial class CatalogProductSetupPart
 {
     // The image group an uploaded image is linked in.
     public const string ImageGroup = "images";
-
-    // The most allowed values a refusal of a dictionary value lists.
-    public const int MaxListedValues = 20;
-
-    // The longest text a change shows; a longer description is cut in the preview only.
-    public const int MaxShownTextLength = 100;
 
     public virtual Type SectionType => typeof(CatalogProductSection);
 
@@ -178,7 +173,8 @@ public partial class CatalogProductSetupPart
 
             var from = GetDescription(row.Product, language, orWithoutLanguage: false);
             var to = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
-            plan.AddChange($"description ({language})", Shorten(from), Shorten(to));
+            // Whole texts: two descriptions that differ after their first characters are a change. A preview cuts them.
+            plan.AddChange($"description ({language})", from, to);
             SetDescription(row.Product, language, to);
         }
     }
@@ -328,8 +324,8 @@ public partial class CatalogProductSetupPart
 
         if (item == null)
         {
-            var listed = items.Take(MaxListedValues).Select(x => x.Alias).ToList();
-            var more = items.Count > MaxListedValues ? $" and {items.Count - MaxListedValues} more" : string.Empty;
+            var listed = McpShortening.ShortenList(items).Select(x => x.Alias).ToList();
+            var more = items.Count > listed.Count ? $" and {items.Count - listed.Count} more" : string.Empty;
             error = $"'{text}' is not a value of property '{property.Name}'. Its values: {string.Join(", ", listed)}{more}.";
             return value;
         }
@@ -472,7 +468,8 @@ public partial class CatalogProductSetupPart
         };
     }
 
-    // A value as a change shows it: a list joined, a date in ISO 8601, a long text cut.
+    // A value as a change records it: a list joined, a date in ISO 8601, a text whole, so that two values that differ after
+    // their first characters are a change. A preview cuts long texts.
     protected static string FormatValue(object value)
     {
         return value switch
@@ -481,12 +478,7 @@ public partial class CatalogProductSetupPart
             IEnumerable<object> list => string.Join(", ", list.Select(FormatValue)),
             DateTime date => date.ToString("O", CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-            _ => Shorten(value.ToString()),
+            _ => value.ToString(),
         };
-    }
-
-    protected static string Shorten(string text)
-    {
-        return text?.Length > MaxShownTextLength ? $"{text[..MaxShownTextLength]}..." : text;
     }
 }

@@ -35,14 +35,18 @@ public class ProductSaveTools(
     ProductSavePlanner planner,
     IMcpJobDispatcher jobDispatcher,
     CatalogReach reach,
-    ProductIndexingTexts indexingTexts)
+    ProductIndexingTexts indexingTexts,
+    ProductChangeExamples examples)
 {
     // The most rows a call takes: the dry run plans all of them before the call answers.
     public const int MaxRows = 5000;
 
-    // The refused rows and the changed rows a preview names.
-    public const int MaxRefusedShown = 20;
-    public const int MaxRowsShown = 10;
+    // The examples whose field changes a preview shows in detail.
+    public const int MaxRowsShown = 3;
+
+    // The changed fields an example's "updated: ..." names, before it counts the others, so that the table stays as narrow
+    // when rows set hundreds of fields.
+    public const int MaxFieldsNamed = 3;
 
     [McpServerTool(Name = "save_products", ReadOnly = false, Destructive = false, Idempotent = true)]
     [McpPermission(CatalogPermissions.Update, StorePermissions.Read)]
@@ -78,10 +82,10 @@ public class ProductSaveTools(
             throw new McpException(GetNothingToChangeMessage(rows));
         }
 
-        var preview = await CreatePreviewAsync(user, view, rows, dryRun);
+        // The dry run answers with the preview, which the submitted change keeps; the approved run with the job handle alone.
         if (dryRun)
         {
-            return preview;
+            return await CreatePreviewAsync(user, view, rows);
         }
 
         var payload = AbstractTypeFactory<ProductSaveJobPayload>.TryCreateInstance();
@@ -94,7 +98,6 @@ public class ProductSaveTools(
         var request = AbstractTypeFactory<McpJobRequest>.TryCreateInstance();
         request.Title = string.Create(CultureInfo.InvariantCulture, $"Save {products.Count:N0} products in store '{view.Store.Name}'");
         request.TotalCount = products.Count;
-        request.Preview = preview;
 
         return await jobDispatcher.EnqueueAsync<ProductSaveJob>(context, payload, request);
     }
@@ -138,79 +141,139 @@ public class ProductSaveTools(
             return "Nothing to change: the products already have what the rows give.";
         }
 
-        var named = string.Join(" ", refused.Take(MaxRefusedShown).Select(x => $"Row {x.Number}{GetSkuText(x)}: {string.Join(" ", x.GetErrors())}"));
-        var more = refused.Count > MaxRefusedShown ? $" And {refused.Count - MaxRefusedShown} more refused rows." : string.Empty;
+        var shown = McpShortening.ShortenList(refused);
+        var named = string.Join(" ", shown.Select(GetRefusalText));
+        var more = refused.Count > shown.Count ? $" And {refused.Count - shown.Count} more refused rows." : string.Empty;
 
         return $"Nothing to change: {CountRows(refused.Count)} refused, the others change nothing. {named}{more}";
     }
 
-    protected virtual async Task<ProductSavePreview> CreatePreviewAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows, bool dryRun)
+    // The dry run's preview: what approval would save, as the requester may read it. The Agent approvals screen draws its
+    // warnings and its table: the summary with the products by category comes first, the table shows examples of the
+    // changed products, and the refused rows follow with their reasons.
+    protected virtual async Task<ProductSavePreview> CreatePreviewAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows)
     {
         var preview = AbstractTypeFactory<ProductSavePreview>.TryCreateInstance();
         preview.Action = "save";
         preview.ObjectType = "Store";
         preview.ObjectId = view.Store.Id;
         preview.ObjectName = view.Store.Name;
-        preview.DryRun = dryRun;
+        preview.DryRun = true;
 
         var refused = rows.Where(x => x.IsRefused).ToList();
         var saved = rows.Where(x => !x.IsRefused).ToList();
+        var changed = saved.Where(x => x.HasChanges).ToList();
         preview.RowCount = rows.Count;
         preview.CreateCount = saved.Count(x => x.IsNewProduct);
         preview.UpdateCount = saved.Count(x => !x.IsNewProduct && x.HasChanges);
         preview.UnchangedCount = saved.Count(x => !x.HasChanges);
         preview.RefusedCount = refused.Count;
         preview.ImageCount = saved.Sum(x => (x.GetSection(CatalogProductSetupPart.PartName) as CatalogProductSection)?.Images?.Count ?? 0);
-        preview.Refused = refused.Take(MaxRefusedShown).Select(CreateNote).ToList();
-        preview.Rows = saved.Where(x => x.HasChanges).Take(MaxRowsShown).Select(CreateChanges).ToList();
-        preview.Summary = GetSummary(preview);
+        preview.Summary = GetSummary(preview, await examples.CountByCategoryAsync(view, changed, _ => 0));
+        preview.Warnings.Add(preview.Summary);
 
-        if (refused.Count > 0)
-        {
-            preview.Warnings.Add($"{CountRows(refused.Count)} refused: approval saves the others." +
-                (refused.Count > MaxRefusedShown ? $" The first {MaxRefusedShown} are named; the job's result names every one." : string.Empty));
-        }
+        var shown = examples.AddExamples(preview, changed, x => (x.IsNewProduct ? null : GetNameBefore(x), GetAfter(x)));
+        preview.Rows = shown.Take(MaxRowsShown).Select(CreateChanges).ToList();
 
-        preview.Warnings.AddRange(saved.SelectMany(x => x.Plans.Values.SelectMany(p => p.Warnings)).Distinct().Take(MaxRefusedShown));
-        preview.SoldBy = await GetSoldByAsync(user, saved, dryRun);
+        AddRefusedWarnings(preview, refused);
+        AddPartWarnings(preview, saved);
+        preview.SoldBy = await GetSoldByAsync(user, saved);
         preview.Storefront = await indexingTexts.GetIndexingSentenceAsync();
-        preview.NextStep = dryRun
-            ? "After approval a background job saves the rows in batches; get_job_status follows it, and its result names every refused row and every image not found."
-            : "The rows are saved by a background job; get_job_status follows it.";
+        preview.NextStep = "After approval a background job saves the rows in batches; get_job_status follows it, and its result names every refused row and every image not found.";
 
         return preview;
     }
 
-    // The approved run's answer is kept for the requester: stores are counted, never named.
-    protected virtual Task<string> GetSoldByAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows, bool dryRun)
+    // The stores that sell the rows' products: the ones the user may read by name, the others counted.
+    protected virtual Task<string> GetSoldByAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows)
     {
         var catalogIds = rows.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
 
-        return reach.DescribeProductStoresAsync(user, catalogIds, isApprovedRun: !dryRun);
+        return reach.DescribeProductStoresAsync(user, catalogIds);
     }
 
-    protected static ProductRowNote CreateNote(ProductSetupRow row)
+    // "3 rows refused: approval saves the others.", then each refused row with its reasons.
+    protected virtual void AddRefusedWarnings(ProductSavePreview preview, IList<ProductSetupRow> refused)
     {
-        var note = AbstractTypeFactory<ProductRowNote>.TryCreateInstance();
-        note.Row = row.Number;
-        note.Sku = row.Sku;
-        note.Reason = string.Join(" ", row.GetErrors());
+        if (refused.Count == 0)
+        {
+            return;
+        }
 
-        return note;
+        var shown = McpShortening.ShortenList(refused);
+        preview.Warnings.Add($"{CountRows(refused.Count)} refused: approval saves the others." +
+            (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
+        preview.Warnings.AddRange(shown.Select(GetRefusalText));
     }
 
+    // What the parts found worth a warning, once each: up to 30, else the first 20 and how many others.
+    protected virtual void AddPartWarnings(ProductSavePreview preview, IList<ProductSetupRow> saved)
+    {
+        var warnings = saved.SelectMany(x => x.Plans.Values.SelectMany(p => p.Warnings)).Distinct().ToList();
+        var shown = McpShortening.ShortenList(warnings);
+        preview.Warnings.AddRange(shown);
+
+        if (shown.Count < warnings.Count)
+        {
+            preview.Warnings.Add(string.Create(CultureInfo.InvariantCulture, $"And {warnings.Count - shown.Count:N0} more warnings."));
+        }
+    }
+
+    // The name of an updated product before the change: its row may rename it.
+    protected static string GetNameBefore(ProductSetupRow row)
+    {
+        var rename = row.Plans.TryGetValue(CatalogProductSetupPart.PartName, out var plan) ? plan.Changes.FirstOrDefault(x => x.Field == "name") : null;
+
+        return rename != null ? rename.From as string : row.Product.Name;
+    }
+
+    // "created: Basecamp Jacket 004", or "updated: name, gtin, price.USD.list and 29 more": what the row does to the product,
+    // its first changed fields named (MaxFieldsNamed, by McpShortening's list rule).
+    protected static string GetAfter(ProductSetupRow row)
+    {
+        if (row.IsNewProduct)
+        {
+            return $"created: {McpShortening.ShortenText(row.Product.Name)}";
+        }
+
+        var fields = row.Plans.Values.SelectMany(x => x.Changes).Select(x => x.Field).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
+        var shown = McpShortening.ShortenList(fields, MaxFieldsNamed);
+
+        return $"updated: {string.Join(", ", shown)}" + (shown.Count < fields.Count ? $" and {fields.Count - shown.Count} more" : string.Empty);
+    }
+
+    // The field changes of an example, by McpShortening's list rule, with long texts cut: a change records them whole.
     protected static ProductRowChanges CreateChanges(ProductSetupRow row)
     {
+        var all = row.Plans.Values.SelectMany(x => x.Changes).ToList();
+        var shown = McpShortening.ShortenList(all);
         var changes = AbstractTypeFactory<ProductRowChanges>.TryCreateInstance();
         changes.Row = row.Number;
         changes.Sku = row.Sku;
         changes.Action = row.IsNewProduct ? "create" : "update";
-        changes.Changes = row.Plans.Values.SelectMany(x => x.Changes).ToList();
+        changes.Changes = shown.Select(ShortenChange).ToList();
+        changes.MoreChanges = shown.Count < all.Count ? all.Count - shown.Count : null;
 
         return changes;
     }
 
-    protected static string GetSummary(ProductSavePreview preview)
+    protected static McpFieldChange ShortenChange(McpFieldChange change)
+    {
+        var shortened = AbstractTypeFactory<McpFieldChange>.TryCreateInstance();
+        shortened.Field = change.Field;
+        shortened.From = change.From is string from ? McpShortening.ShortenText(from) : change.From;
+        shortened.To = change.To is string to ? McpShortening.ShortenText(to) : change.To;
+
+        return shortened;
+    }
+
+    protected static string GetRefusalText(ProductSetupRow row)
+    {
+        return $"Row {row.Number}{GetSkuText(row)}: {string.Join(" ", row.GetErrors())}";
+    }
+
+    // "Creates 300 products. By category: Clothing > Jackets 84, Camping > Tents 24. Unchanged: 2 rows."
+    protected static string GetSummary(ProductSavePreview preview, string categories)
     {
         var parts = new List<string>();
         if (preview.CreateCount > 0)
@@ -224,7 +287,7 @@ public class ProductSaveTools(
         }
 
         var summary = string.Join(" and ", parts);
-        summary = $"{char.ToUpperInvariant(summary[0])}{summary[1..]}.";
+        summary = $"{char.ToUpperInvariant(summary[0])}{summary[1..]}. By category: {categories}.";
 
         if (preview.UnchangedCount > 0)
         {

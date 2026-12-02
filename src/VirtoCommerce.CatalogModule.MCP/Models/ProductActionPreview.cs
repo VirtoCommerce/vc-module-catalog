@@ -1,11 +1,11 @@
-using System.Collections.Generic;
 using VirtoCommerce.MCP.Core.Models;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
 // The preview of delete_products, take_products_off_sale and put_products_on_sale, which the approver reviews: the
-// products counted, the first refused ones with their reasons, the first ones the action changes, the stores the change
-// reaches and what happens after approval. The counts of the other actions are left out.
+// products counted, the summary with the products by category (the first warning), examples of the changed products in
+// the table (Changes), the refused products with their reasons (warnings), the stores the change reaches and what
+// happens after approval. The counts of the other actions are left out.
 public class ProductActionPreview : McpChangePreview
 {
     public string Summary { get; set; }
@@ -24,10 +24,6 @@ public class ProductActionPreview : McpChangePreview
     public int? UnchangedCount { get; set; }
 
     public int RefusedCount { get; set; }
-
-    public IList<ProductRowNote> Refused { get; set; }
-
-    public IList<ProductActionRow> Products { get; set; }
 
     public string SoldBy { get; set; }
 

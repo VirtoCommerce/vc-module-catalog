@@ -51,18 +51,16 @@ public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupS
         return DescribeStores(user, storesByCatalog.TryGetValue(catalogId, out var list) ? list : []);
     }
 
-    // The stores a change of products of the catalogs reaches, as a sentence: in a dry run the stores the user may read are
-    // named and the others counted; in an approved run, whose answer is kept for the requester, they are only counted.
-    public virtual async Task<string> DescribeProductStoresAsync(ClaimsPrincipal user, IList<string> catalogIds, bool isApprovedRun)
+    // The stores a change of products of the catalogs reaches, as a sentence: the stores the user may read are named and the
+    // others counted.
+    public virtual async Task<string> DescribeProductStoresAsync(ClaimsPrincipal user, IList<string> catalogIds)
     {
         var storesByCatalog = await GetStoresByCatalogAsync();
         var stores = catalogIds
             .SelectMany(x => storesByCatalog.TryGetValue(x, out var list) ? list : [])
             .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var text = isApprovedRun ? CountStores(stores.Count) : DescribeStores(user, stores);
-
-        return $"The products are sold by {text}.";
+        return $"The products are sold by {DescribeStores(user, stores)}.";
     }
 
     protected virtual string DescribeStores(ClaimsPrincipal user, IList<Store> stores)
@@ -91,16 +89,6 @@ public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupS
             0 => named,
             1 => $"{named} and 1 other store",
             _ => $"{named} and {others} other stores",
-        };
-    }
-
-    protected static string CountStores(int count)
-    {
-        return count switch
-        {
-            0 => "no store",
-            1 => "1 store",
-            _ => $"{count} stores",
         };
     }
 }

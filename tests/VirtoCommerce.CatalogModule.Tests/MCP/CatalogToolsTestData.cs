@@ -79,6 +79,9 @@ public class CatalogToolsTestData
     // Every write the services were asked for, in order: "save categories Inkjet", "delete property color, values".
     public List<string> Writes { get; } = [];
 
+    // The response group of every product read, in order.
+    public List<string> ProductReads { get; } = [];
+
     // The search provider the installation is configured with.
     public string SearchProvider { get; set; } = "Lucene";
 
@@ -141,10 +144,15 @@ public class CatalogToolsTestData
         return outlines;
     }
 
-    // A product's outlines: each outline of its category, followed by the product.
+    // A product's outlines: each outline of its category, followed by the product; a product at its catalog's root has the
+    // catalog's.
     public IList<Outline> GetOutlines(CatalogProduct product)
     {
-        return GetOutlines(GetCategory(product.CategoryId))
+        var outlines = product.CategoryId == null
+            ? [new Outline { Items = [CatalogItem(GetCatalog(product.CatalogId))] }]
+            : GetOutlines(GetCategory(product.CategoryId));
+
+        return outlines
             .Select(x => new Outline { Items = x.Items.Append(new OutlineItem { Id = product.Id, Name = product.Name }).ToList() })
             .ToList();
     }
@@ -154,7 +162,7 @@ public class CatalogToolsTestData
     public Dictionary<string, List<object>> GetIndexDocument(CatalogProduct product)
     {
         var outlines = GetOutlines(product);
-        var visible = product.IsActive == true && IsActive(GetCategory(product.CategoryId));
+        var visible = product.IsActive == true && (product.CategoryId == null || IsActive(GetCategory(product.CategoryId)));
         var document = CreateIndexDocument(product, outlines, visible);
 
         foreach (var value in PropertyValues.Where(x => x.ItemId == product.Id))

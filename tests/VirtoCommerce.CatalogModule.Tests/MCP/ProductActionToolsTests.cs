@@ -127,7 +127,9 @@ public class ProductActionToolsTests
     }
 
     // The dry run plans the flag of each product, counts the ones that are so already and refuses an unknown name and a
-    // product named twice (by SKU, then by id); nothing is saved or queued.
+    // product named twice (by SKU, then by id); nothing is saved or queued. As the Agent approvals screen draws a preview,
+    // the summary with the products by category is the first warning, the table shows the products the action changes,
+    // and the refused products follow, each with its reason.
     [Fact]
     public async Task TakeOffSale_DryRun_PlansTheFlag_AndChangesNothing()
     {
@@ -140,18 +142,25 @@ public class ProductActionToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal("Hides 1 product: the storefront does not list them. Unchanged: 1 product. Refused: 3 products.", GetText(json, "summary"));
+        var summary = "Hides 1 product: the storefront does not list them. By category: Printers > Laser 1. Unchanged: 1 product. Refused: 3 products.";
+        Assert.Equal(summary, GetText(json, "summary"));
         Assert.Equal((5, 1, 1, 3), (Count(json, "product_count"), Count(json, "change_count"), Count(json, "unchanged_count"), Count(json, "refused_count")));
         Assert.False(json.TryGetProperty("delete_count", out _));
-        var row = Assert.Single(json.GetProperty("products").EnumerateArray());
-        Assert.Equal((1, "X-100", "Laser printer"), (row.GetProperty("row").GetInt32(), GetText(row, "sku"), GetText(row, "name")));
-        Assert.Equal(["active: true -> false"], GetChanges(row));
-        var refused = json.GetProperty("refused").EnumerateArray().ToDictionary(x => x.GetProperty("row").GetInt32(), x => GetText(x, "reason"));
-        Assert.Equal("SKU 'NOPE-1' is not among the products you may work on in store 'store-x'. search_products finds products by name.", refused[3]);
-        Assert.Equal("It names the same product as row 1: a call changes a product once.", refused[4]);
-        Assert.Equal("An empty name: name each product by its SKU, or by its id.", refused[5]);
+        Assert.Equal(["X-100: Laser printer -> hidden"], GetChanges(json));
+        Assert.Equal(
+        [
+            summary,
+            "3 products refused: approval changes the others.",
+            "Row 3 (NOPE-1): SKU 'NOPE-1' is not among the products you may work on in store 'store-x'. search_products finds products by name.",
+            "Row 4 (x-p1): It names the same product as row 1: a call changes a product once.",
+            "Row 5: An empty name: name each product by its SKU, or by its id.",
+        ], GetTexts(json, "warnings"));
+        Assert.False(json.TryGetProperty("refused", out _));
+        Assert.False(json.TryGetProperty("products", out _));
         Assert.Equal("The products are sold by Store V, Store X.", GetText(json, "sold_by"));
-        Assert.Contains("get_job_status", GetText(json, "next_step"));
+        Assert.True(json.GetProperty("dry_run").GetBoolean());
+        Assert.Equal("After approval a background job works through the products in batches; get_job_status follows it, and its result names every " +
+            "refused product.", GetText(json, "next_step"));
         Assert.Empty(data.Writes);
         Assert.Empty(data.Jobs.Jobs);
         Assert.True(data.GetProduct(LaserPrinter).IsActive);
@@ -168,8 +177,8 @@ public class ProductActionToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal("Makes 1 product not buyable: the storefront lists them.", GetText(json, "summary"));
-        Assert.Equal(["buyable: true -> false"], GetChanges(json.GetProperty("products")[0]));
+        Assert.Equal("Makes 1 product not buyable: the storefront lists them. By category: Printers > Laser 1.", GetText(json, "summary"));
+        Assert.Equal(["X-100: Laser printer -> not buyable"], GetChanges(json));
     }
 
     // A call that changes nothing is refused, with the reason of every refused product.
@@ -208,7 +217,9 @@ public class ProductActionToolsTests
         var json = result.EnsureSucceeded().Json;
         Assert.Contains("Products with variations the call does not name: X-100 (1 variation). Each variation keeps its own state, so customers can " +
             "still buy them: name their SKUs too (get_product lists them).", GetTexts(json, "warnings"));
-        Assert.Equal(1, Count(json.GetProperty("products")[0], "variation_count"));
+        Assert.Equal(["X-100: Laser printer -> hidden", "X-100-B: Product X-100-B -> hidden"], GetChanges(json));
+        // The variation the call does not name keeps its state, so it is not counted.
+        Assert.Equal("Hides 2 products: the storefront does not list them. By category: Printers > Laser 2.", GetText(json, "summary"));
     }
 
     [Fact]
@@ -224,8 +235,8 @@ public class ProductActionToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal("Puts 1 product on sale. Unchanged: 1 product.", GetText(json, "summary"));
-        Assert.Equal(["active: false -> true", "buyable: false -> true"], GetChanges(json.GetProperty("products")[0]));
+        Assert.Equal("Puts 1 product on sale. By category: Printers 1. Unchanged: 1 product.", GetText(json, "summary"));
+        Assert.Equal(["X-200: Old printer -> on sale"], GetChanges(json));
     }
 
     // The check runs on the product as the plan leaves it: what else keeps it from being bought refuses it, named, also when
@@ -245,10 +256,10 @@ public class ProductActionToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal("Puts 1 product on sale. Refused: 2 products.", GetText(json, "summary"));
-        var refused = json.GetProperty("refused").EnumerateArray().ToDictionary(x => GetText(x, "sku"), x => GetText(x, "reason"));
-        Assert.Equal("Something else keeps it from being bought: The product is not in the search index. get_product shows how to fix it.", refused["X-200"]);
-        Assert.Equal("Something else keeps it from being bought: A category above the product is not active. get_product shows how to fix it.", refused["X-100"]);
+        Assert.Equal("Puts 1 product on sale. By category: Printers 1. Refused: 2 products.", GetText(json, "summary"));
+        var warnings = GetTexts(json, "warnings");
+        Assert.Contains("Row 1 (X-200): Something else keeps it from being bought: The product is not in the search index. get_product shows how to fix it.", warnings);
+        Assert.Contains("Row 2 (X-100): Something else keeps it from being bought: A category above the product is not active. get_product shows how to fix it.", warnings);
     }
 
     // Another part's finding is named to a user who may read the part and counted for one who may not; the approved run only
@@ -289,15 +300,15 @@ public class ProductActionToolsTests
 
         // Assert
         var json = all.EnsureSucceeded().Json;
-        Assert.Equal("Deletes 2 products and their 2 variations.", GetText(json, "summary"));
+        // The variations count in their product's category.
+        var summary = "Deletes 2 products and their 2 variations. By category: Printers > Laser 3, Printers 1.";
+        Assert.Equal(summary, GetText(json, "summary"));
         Assert.Equal((2, 2, 2), (Count(json, "product_count"), Count(json, "delete_count"), Count(json, "variation_count")));
         Assert.False(json.TryGetProperty("change_count", out _));
-        var first = json.GetProperty("products")[0];
-        Assert.Equal(("X-100", "Laser printer", 2), (GetText(first, "sku"), GetText(first, "name"), Count(first, "variation_count")));
-        Assert.False(first.TryGetProperty("changes", out _));
-        Assert.Contains("Deleting cannot be undone: the products go with their variations, prices and stock.", GetTexts(json, "warnings"));
+        Assert.Equal(["X-100: Laser printer -> deleted, with 2 variations", "X-200: Old printer -> deleted"], GetChanges(json));
+        Assert.Equal([summary, "Deleting cannot be undone: the products go with their variations, prices and stock."], GetTexts(json, "warnings"));
         // A variation the call names is counted as a product, not again as a variation.
-        Assert.Equal("Deletes 2 products and their 1 variation.", GetText(named.EnsureSucceeded().Json, "summary"));
+        Assert.Equal("Deletes 2 products and their 1 variation. By category: Printers > Laser 3.", GetText(named.EnsureSucceeded().Json, "summary"));
         Assert.Empty(data.Writes);
     }
 
@@ -336,17 +347,43 @@ public class ProductActionToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        var refused = json.GetProperty("refused").EnumerateArray().Select(x => GetText(x, "reason")).ToList();
-        Assert.Equal("SKU 'LEAK-Y-100' is not among the products you may work on in store 'store-v'. search_products finds products by name.", refused[0]);
-        Assert.Equal(refused[0].Replace("LEAK-Y-100", Drill), refused[1]);
+        var warnings = GetTexts(json, "warnings");
+        var notFound = "SKU 'LEAK-Y-100' is not among the products you may work on in store 'store-v'. search_products finds products by name.";
+        Assert.Contains($"Row 2 (LEAK-Y-100): {notFound}", warnings);
+        Assert.Contains($"Row 3 ({Drill}): {notFound.Replace("LEAK-Y-100", Drill)}", warnings);
+        // The summary counts and the table name only the product found.
+        Assert.Equal("Hides 1 product: the storefront does not list them. By category: Office > Printers > Laser 1. Refused: 2 products.", GetText(json, "summary"));
+        Assert.Equal(["X-100: Laser printer -> hidden"], GetChanges(json));
         Assert.Equal("The products are sold by Store V, Store X.", GetText(json, "sold_by"));
         Assert.DoesNotContain(Marker, json.GetRawText().Replace("LEAK-Y-100", string.Empty).Replace(Drill, string.Empty));
     }
 
-    // A SKU two catalogs of the store hold is refused: the dry run names the products' ids, the approved run no catalog; an
-    // id names one product.
+    // A SKU two catalogs of the store hold is refused: the dry run names the products' ids, the job's result, kept for the
+    // requester, no catalog; an id names one product.
     [Fact]
     public async Task Tools_ASkuTwoCatalogsHold_IsRefused_AndAnIdNamesOneProduct()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        data.Products.Add(Product("LEAK-Y-p2", "X-100", ToolsY, catalogId: CatalogY));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var dryRun = await RunAsync(harness, ProductManager(), PutOnSale, ["X-100", "X-200"], storeId: StoreV);
+        var byId = await RunAsync(harness, ProductManager(), TakeOffSale, [LaserPrinter], mode: "hidden", storeId: StoreV);
+        var job = await RunJobAsync(data, new ProductActionJobPayload { StoreId = StoreV, UserId = JobUserId, Action = ProductActions.PutOnSale, Skus = ["X-100", "X-200"] });
+
+        // Assert
+        Assert.Contains("Row 1 (X-100): SKU 'X-100' is in 2 catalogs of the store: 'Office X' (product id x-p1), 'LEAK-Y Catalog' (product id LEAK-Y-p2). " +
+            "Name the product by its id.", GetTexts(dryRun.EnsureSucceeded().Json, "warnings"));
+        Assert.Equal(["X-100: Laser printer -> hidden"], GetChanges(byId.EnsureSucceeded().Json));
+        Assert.Equal("SKU 'X-100' is in two catalogs of the store: name the product by its id.", GetText(job.Result.GetProperty("refused")[0], "reason"));
+    }
+
+    // Two examples of one SKU, products of two catalogs named by their ids, are told apart by their ids: the screen keys the
+    // rows of its table by their field.
+    [Fact]
+    public async Task Tools_TwoExamplesOfOneSku_AreNamedWithTheirIds()
     {
         // Arrange
         var data = new CatalogToolsTestData();
@@ -354,16 +391,214 @@ public class ProductActionToolsTests
         await using var harness = CreateHarness(data);
 
         // Act
-        var dryRun = await RunAsync(harness, ProductManager(), PutOnSale, ["X-100", "X-200"], storeId: StoreV);
-        var byId = await RunAsync(harness, ProductManager(), TakeOffSale, [LaserPrinter], mode: "hidden", storeId: StoreV);
-        await RunAsync(harness, ProductManager(), PutOnSale, ["X-100", "X-200"], storeId: StoreV, dryRun: false);
+        var result = await RunAsync(harness, ProductManager(), TakeOffSale, [LaserPrinter, "LEAK-Y-p2"], mode: "hidden", storeId: StoreV);
 
         // Assert
-        Assert.Equal("SKU 'X-100' is in 2 catalogs of the store: 'Office X' (product id x-p1), 'LEAK-Y Catalog' (product id LEAK-Y-p2). Name the product " +
-            "by its id.", GetText(dryRun.EnsureSucceeded().Json.GetProperty("refused")[0], "reason"));
-        Assert.Equal("X-100", GetText(byId.EnsureSucceeded().Json.GetProperty("products")[0], "sku"));
-        var approved = Assert.IsType<ProductActionPreview>(Assert.Single(data.Jobs.Jobs).Request.Preview);
-        Assert.Equal("SKU 'X-100' is in two catalogs of the store: name the product by its id.", approved.Refused[0].Reason);
+        Assert.Equal(["X-100 (x-p1): Laser printer -> hidden", "X-100 (LEAK-Y-p2): Product X-100 -> hidden"], GetChanges(result.EnsureSucceeded().Json));
+    }
+
+    // A call of up to 30 products shows them all in the table; a longer one shows 20, picked by their SKUs, and says so.
+    // The 20 are the ones written out here in every process, and the same products in another order give the same ones.
+    [Theory]
+    [InlineData(20, null)]
+    [InlineData(30, null)]
+    [InlineData(31, "N-001 N-002 N-004 N-007 N-009 N-010 N-012 N-013 N-015 N-017 N-018 N-019 N-020 N-021 N-022 N-023 N-024 N-027 N-028 N-029")]
+    [InlineData(300, "N-013 N-018 N-036 N-084 N-088 N-095 N-128 N-168 N-172 N-179 N-186 N-196 N-201 N-228 N-233 N-258 N-261 N-262 N-282 N-286")]
+    public async Task Tools_ACallOfMoreThan30Products_ShowsTheExamplesOf20(int count, string expected)
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        var skus = Enumerable.Range(1, count).Select(x => $"N-{x:000}").ToArray();
+        data.Products.AddRange(skus.Select(x => Product($"id-{x}", x, PrintersX)));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), TakeOffSale, skus, mode: "hidden");
+        var reversed = await RunAsync(harness, ProductManager(), TakeOffSale, skus.AsEnumerable().Reverse().ToArray(), mode: "hidden");
+
+        // Assert
+        var json = result.EnsureSucceeded().Json;
+        var fields = GetFields(json);
+        Assert.Equal(expected?.Split(' ') ?? skus, fields);
+        Assert.Equal(fields.AsEnumerable().Reverse(), GetFields(reversed.EnsureSucceeded().Json));
+        var shownLine = string.Create(CultureInfo.InvariantCulture,
+            $"The table shows 20 examples of the {count} products; every one is in the arguments, which an approver sees whole in Agent approvals.");
+        Assert.Equal(expected != null, GetTexts(json, "warnings").Contains(shownLine));
+        Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"Hides {count} products: the storefront does not list them. By category: Printers {count}."), GetText(json, "summary"));
+    }
+
+    // A name of up to 55 characters is shown whole; a longer one shows its first 50 and "...".
+    [Fact]
+    public async Task Tools_TheTable_CutsANameOfMoreThan55Characters()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        var name55 = string.Concat(Enumerable.Repeat("Laser printer ", 4))[..55];
+        var name56 = string.Concat(Enumerable.Repeat("Inkjet printer ", 4))[..56];
+        data.GetProduct(LaserPrinter).Name = name55;
+        data.Products.Add(Product("x-p3", "X-300", PrintersX));
+        data.GetProduct("x-p3").Name = name56;
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), TakeOffSale, ["X-100", "X-300"], mode: "hidden");
+
+        // Assert
+        Assert.Equal([$"X-100: {name55} -> hidden", $"X-300: {name56[..50]}... -> hidden"], GetChanges(result.EnsureSucceeded().Json));
+    }
+
+    // The summary names up to 30 categories, the largest first, then by name; of more, it names 20 and counts the others
+    // and their products.
+    [Theory]
+    [InlineData(30, "Shelf 11 3, Shelf 12 3, Shelf 13 3, Shelf 14 3, Shelf 15 3, Shelf 16 3, Shelf 17 3, Shelf 18 3, Shelf 19 3, Shelf 20 3, " +
+        "Shelf 21 3, Shelf 22 3, Shelf 23 3, Shelf 24 3, Shelf 25 3, Shelf 26 3, Shelf 27 3, Shelf 28 3, Shelf 29 3, Shelf 30 3, " +
+        "Shelf 01 2, Shelf 02 2, Shelf 03 2, Shelf 04 2, Shelf 05 2, Shelf 06 2, Shelf 07 2, Shelf 08 2, Shelf 09 2, Shelf 10 2")]
+    [InlineData(31, "Shelf 12 3, Shelf 13 3, Shelf 14 3, Shelf 15 3, Shelf 16 3, Shelf 17 3, Shelf 18 3, Shelf 19 3, Shelf 20 3, Shelf 21 3, " +
+        "Shelf 22 3, Shelf 23 3, Shelf 24 3, Shelf 25 3, Shelf 26 3, Shelf 27 3, Shelf 28 3, Shelf 29 3, Shelf 30 3, Shelf 31 3, " +
+        "and 11 more categories with 22 products")]
+    public async Task Tools_TheCountsByCategory_NameUpTo30Categories(int categories, string expected)
+    {
+        // Arrange: a category for each, the last 20 holding 3 products and the others 2
+        var data = new CatalogToolsTestData();
+        var shelves = Enumerable.Range(1, categories).ToList();
+        data.Categories.AddRange(shelves.Select(x => new Category { Id = $"shelf-{x}", Code = $"shelf-{x}", Name = $"Shelf {x:00}", CatalogId = CatalogX, IsActive = true }));
+        var products = shelves.SelectMany(x => Enumerable.Range(1, x > categories - 20 ? 3 : 2).Select(y => Product($"s-{x}-{y}", $"S-{x}-{y}", $"shelf-{x}"))).ToList();
+        data.Products.AddRange(products);
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), TakeOffSale, products.Select(x => x.Code).ToArray(), mode: "hidden");
+
+        // Assert
+        Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"Hides {products.Count} products: the storefront does not list them. By category: {expected}."),
+            GetText(result.EnsureSucceeded().Json, "summary"));
+    }
+
+    // A product named as what happens to it stays in the table.
+    [Fact]
+    public async Task Tools_AProductNamedAsWhatHappensToIt_StaysInTheTable()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.GetProduct(LaserPrinter).Name = "hidden";
+        data.Products.Add(Product("x-p3", "X-300", PrintersX));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), TakeOffSale, ["X-100", "X-300"], mode: "hidden");
+
+        // Assert
+        Assert.Equal(["X-100: hidden -> hidden", "X-300: Product X-300 -> hidden"], GetChanges(result.EnsureSucceeded().Json));
+    }
+
+    // A product at a catalog's root has no category: it counts under "no category".
+    [Fact]
+    public async Task Tools_AProductAtACatalogsRoot_CountsUnderNoCategory()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Products.Add(Product("x-root", "X-ROOT", categoryId: null));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), Delete, ["X-ROOT", "X-100"]);
+
+        // Assert
+        Assert.Equal("Deletes 2 products. By category: no category 1, Printers > Laser 1.", GetText(result.EnsureSucceeded().Json, "summary"));
+    }
+
+    // The warnings come in one order: the summary, what a deletion cannot undo, how many products the table shows, then the
+    // refused products.
+    [Fact]
+    public async Task DeleteProducts_TheWarnings_ComeInTheirOrder()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        var skus = Enumerable.Range(1, 31).Select(x => $"N-{x:000}").ToArray();
+        data.Products.AddRange(skus.Select(x => Product($"id-{x}", x, PrintersX)));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), Delete, [.. skus, "NOPE-1"]);
+
+        // Assert
+        var json = result.EnsureSucceeded().Json;
+        Assert.Equal(
+        [
+            "Deletes 31 products. By category: Printers 31. Refused: 1 product.",
+            "Deleting cannot be undone: the products go with their variations, prices and stock.",
+            "The table shows 20 examples of the 31 products; every one is in the arguments, which an approver sees whole in Agent approvals.",
+            "1 product refused: approval deletes the others.",
+            "Row 32 (NOPE-1): SKU 'NOPE-1' is not among the products you may work on in store 'store-x'. search_products finds products by name. " +
+            "A product that is deleted already is not found either.",
+        ], GetTexts(json, "warnings"));
+    }
+
+    // Up to 30 refused products are named in the warnings, each with its reasons; of more, the first 20, and the job's
+    // result names every one. The answer of a call that changes nothing names them the same way.
+    [Theory]
+    [InlineData(30, 30, "30 products refused: approval changes the others.")]
+    [InlineData(31, 20, "31 products refused: approval changes the others. The first 20 are named; the job's result names every one.")]
+    public async Task Tools_RefusedProducts_AreNamedUpTo30(int count, int named, string header)
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        var unknown = Enumerable.Range(1, count).Select(x => $"NOPE-{x:00}").ToArray();
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), TakeOffSale, ["X-100", .. unknown], mode: "hidden");
+        var nothing = await RunAsync(harness, ProductManager(), TakeOffSale, unknown, mode: "hidden");
+
+        // Assert
+        var warnings = GetTexts(result.EnsureSucceeded().Json, "warnings");
+        Assert.Contains(header, warnings);
+        Assert.Equal(unknown.Take(named).Select((x, i) => $"Row {i + 2} ({x}): "), warnings.Where(x => x.StartsWith("Row ", StringComparison.Ordinal)).Select(x => x[..(x.IndexOf(':') + 2)]));
+        Assert.Equal(named, nothing.Error.Split("Row ").Length - 1);
+        Assert.Equal(count > named, nothing.Error.Contains($"And {count - named} more refused products."));
+    }
+
+    // Up to 30 products whose variations the call does not name are named; of more, 20 and how many others.
+    [Theory]
+    [InlineData(30, 30, false)]
+    [InlineData(31, 20, true)]
+    public async Task TakeOffSale_ProductsWithVariations_AreNamedUpTo30(int count, int named, bool more)
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        var skus = Enumerable.Range(1, count).Select(x => $"P-{x:00}").ToArray();
+        data.Products.AddRange(skus.Select(x => Product($"id-{x}", x, PrintersX)));
+        data.Products.AddRange(skus.Select(x => Product($"id-{x}-v", $"{x}-V", PrintersX, mainProductId: $"id-{x}")));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), TakeOffSale, skus, mode: "hidden");
+
+        // Assert
+        var warning = GetTexts(result.EnsureSucceeded().Json, "warnings").Single(x => x.StartsWith("Products with variations", StringComparison.Ordinal));
+        Assert.Equal(named, warning.Split(" (1 variation)").Length - 1);
+        Assert.Equal(more, warning.Contains($" and {count - named} more."));
+    }
+
+    // An approved run that finds nothing left to change answers with the refusals, and the requester reads that answer
+    // with get_pending_change: it names no catalog and no product id.
+    [Fact]
+    public async Task Tools_Approved_WithNothingLeftToChange_NameNoCatalog()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Products.Add(Product("LEAK-Y-p2", "X-100", ToolsY, catalogId: CatalogY));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), PutOnSale, ["X-100"], storeId: StoreV, dryRun: false);
+
+        // Assert
+        Assert.Contains("Nothing to change: 1 product refused. Row 1 (X-100): SKU 'X-100' is in two catalogs of the store: name the product by its id.",
+            result.Error);
+        Assert.DoesNotContain("Office X", result.Error);
+        Assert.DoesNotContain("LEAK-Y", result.Error);
+        Assert.DoesNotContain("x-p1", result.Error);
+        Assert.Empty(data.Jobs.Jobs);
     }
 
     // The approved run plans the products again and queues the job; nothing changes before the job runs.
@@ -390,8 +625,9 @@ public class ProductActionToolsTests
         Assert.Equal((StoreX, action, mode), (jobPayload.StoreId, jobPayload.Action, jobPayload.Mode));
         Assert.Equal([sku], jobPayload.Skus);
         Assert.Equal(1, request.TotalCount);
-        // The approved run's answer is kept for the requester: it counts the stores (X, and V through its links) and names none.
-        Assert.Equal("The products are sold by 2 stores.", Assert.IsType<ProductActionPreview>(request.Preview).SoldBy);
+        // The approved run answers with the job handle alone: the submitted change keeps the dry run's preview.
+        Assert.Null(request.Preview);
+        Assert.False(result.EnsureSucceeded().Json.TryGetProperty("preview", out _));
         Assert.Empty(data.Writes);
     }
 
@@ -460,6 +696,26 @@ public class ProductActionToolsTests
     }
 
     // A variation named after its product, in a later batch, is deleted first: it is counted once and never refused.
+    // The outlines count the products by category in the preview: the dry run reads them, the job does not.
+    [Fact]
+    public async Task DeleteProducts_ReadTheOutlines_OnlyForThePreview()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        await using var harness = CreateHarness(data);
+
+        // Act
+        await RunAsync(harness, ProductManager(), Delete, ["X-100"]);
+        var dryRunReads = data.ProductReads.ToList();
+        data.ProductReads.Clear();
+        await RunJobAsync(data, ProductActions.Delete, ["X-100"]);
+
+        // Assert
+        Assert.Contains(ProductActionPlanner.DeleteResponseGroup, dryRunReads);
+        Assert.NotEmpty(data.ProductReads);
+        Assert.DoesNotContain(data.ProductReads, x => x.Contains("Outlines", StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public async Task Job_AVariationNamedWithItsProduct_IsDeletedOnce()
     {
@@ -585,9 +841,9 @@ public class ProductActionToolsTests
         Assert.Contains("Tool: put_products_on_sale.", GetText(notBuyableFix, "fix"));
     }
 
-    // Products of two catalogs that one store sells from: each store is named or counted once.
+    // Products of two catalogs that one store sells from: each store is named once.
     [Fact]
-    public async Task Tools_ProductsOfSeveralCatalogs_CountEachStoreOnce()
+    public async Task Tools_ProductsOfSeveralCatalogs_NameEachStoreOnce()
     {
         // Arrange
         var data = new CatalogToolsTestData();
@@ -595,11 +851,9 @@ public class ProductActionToolsTests
 
         // Act
         var dryRun = await RunAsync(harness, ProductManager(), TakeOffSale, ["X-100", "LEAK-Y-100"], mode: "hidden", storeId: StoreV);
-        await RunAsync(harness, ProductManager(), TakeOffSale, ["X-100", "LEAK-Y-100"], mode: "hidden", storeId: StoreV, dryRun: false);
 
         // Assert
         Assert.Equal("The products are sold by Store V, Store X, Store Y.", GetText(dryRun.EnsureSucceeded().Json, "sold_by"));
-        Assert.Equal("The products are sold by 3 stores.", Assert.IsType<ProductActionPreview>(Assert.Single(data.Jobs.Jobs).Request.Preview).SoldBy);
     }
 
     // The plan reads each product again: one deleted since the call found it is refused.
@@ -670,6 +924,12 @@ public class ProductActionToolsTests
             Reviews = [],
             Properties = [],
         };
+    }
+
+    // The fields of the preview's table: the examples' SKUs, in the call's order.
+    private static List<string> GetFields(JsonElement preview)
+    {
+        return preview.GetProperty("changes").EnumerateArray().Select(x => GetText(x, "field")).ToList();
     }
 
     private static List<string> GetChanges(JsonElement row)

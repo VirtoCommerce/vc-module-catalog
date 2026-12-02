@@ -3,8 +3,9 @@ using VirtoCommerce.MCP.Core.Models;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// The preview of save_products, which the approver reviews: the rows counted, the first refused rows with their reasons,
-// the changes of the first rows, the stores the change reaches and what happens after approval.
+// The preview of save_products, which the approver reviews: the rows counted, the summary with the products by category
+// (the first warning), examples of the changed products in the table (Changes), the refused rows with their reasons
+// (warnings), the field changes of the first examples, the stores the change reaches and what happens after approval.
 public class ProductSavePreview : McpChangePreview
 {
     public string Summary { get; set; }
@@ -22,8 +23,7 @@ public class ProductSavePreview : McpChangePreview
     // The image names the rows give, linked by the job when the files are uploaded.
     public int ImageCount { get; set; }
 
-    public IList<ProductRowNote> Refused { get; set; }
-
+    // The field changes of the first examples, with long texts cut.
     public IList<ProductRowChanges> Rows { get; set; }
 
     public string SoldBy { get; set; }

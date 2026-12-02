@@ -11,6 +11,7 @@ using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.Validation;
 using VirtoCommerce.CatalogModule.MCP.Models;
+using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
@@ -33,9 +34,6 @@ public class CatalogChangePlanner(
 {
     // The longest category code CategoryValidator takes.
     public const int MaxCodeLength = 64;
-
-    // The most dictionary values a preview row lists.
-    public const int MaxListedValues = 20;
 
     // The longest dictionary value and display name the database keeps (PropertyDictionaryItemEntity.Alias,
     // PropertyDisplayNameEntity.Name).
@@ -1380,11 +1378,12 @@ public class CatalogChangePlanner(
         return JsonNamingPolicy.SnakeCaseLower.ConvertName(type.ToString());
     }
 
+    // Up to 30 values, else the first 20 and how many others (McpShortening).
     protected static string ListValues(IList<string> values)
     {
-        return values.Count <= MaxListedValues
-            ? string.Join(", ", values)
-            : $"{string.Join(", ", values.Take(MaxListedValues))} and {values.Count - MaxListedValues} more";
+        var shown = McpShortening.ShortenList(values);
+
+        return shown.Count == values.Count ? string.Join(", ", values) : $"{string.Join(", ", shown)} and {values.Count - shown.Count} more";
     }
 
     protected static string Count(int count, string one, string many)
