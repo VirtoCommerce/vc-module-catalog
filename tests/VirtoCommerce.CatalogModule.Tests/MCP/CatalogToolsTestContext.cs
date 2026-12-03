@@ -256,6 +256,8 @@ public static class CatalogToolsTestContext
 
         // The platform's own checks and the mover REST's move uses, over the doubles.
         services.AddSingleton<IBlobStorageProvider>(data.Assets);
+        services.AddSingleton((Func<PropertyValidationRule, PropertyValueValidator>)(rule => new PropertyValueValidator(rule)));
+        services.AddSingleton<AbstractValidator<IHasProperties>, HasPropertiesValidator>();
         services.AddSingleton<AbstractValidator<CatalogProduct>, ProductValidator>();
         services.AddSingleton<AbstractValidator<Property>, PropertyValidator>();
         services.AddSingleton<AbstractValidator<CategoryPropertyValidationRequest>, CategoryPropertyNameValidator>();

@@ -42,6 +42,13 @@ public partial class CatalogProductSetupPart
                 PlanProduct(context, row, section, plan, dictionaryItems);
             }
 
+            // The part saves a new product and one the row changes (ApplyAsync), and no refused row: only those meet the
+            // save's checks.
+            if (plan.Errors.Count == 0 && (row.IsNewProduct || plan.Changes.Count > 0))
+            {
+                await AddValidationErrorsAsync(row, plan);
+            }
+
             result.Add(plan);
         }
 
@@ -112,6 +119,26 @@ public partial class CatalogProductSetupPart
         PlanDescriptions(context, row, section, plan);
         PlanProperties(context, row, section, plan, dictionaryItems);
         PlanImages(row, section, plan);
+    }
+
+    // The checks ItemService runs when it saves a product (ValidateProductsAsync), on the product as the row leaves it: a
+    // row the save would refuse is refused here, before the approval, instead of failing its whole batch in the job. The
+    // refusal gives the validators' messages.
+    protected virtual async Task AddValidationErrorsAsync(ProductSetupRow row, McpSetupPartPlan plan)
+    {
+        var results = new[] { await productValidator.ValidateAsync(row.Product), await propertiesValidator.ValidateAsync(row.Product) };
+        var messages = results
+            .SelectMany(x => x.Errors)
+            .Select(x => x.ErrorMessage?.Trim())
+            .Where(x => !string.IsNullOrEmpty(x))
+            .Select(x => x.EndsWith('.') ? x : $"{x}.")
+            .Distinct()
+            .ToList();
+
+        if (messages.Count > 0)
+        {
+            plan.Errors.Add($"SKU '{row.Sku}' cannot be saved: {string.Join(" ", messages)}");
+        }
     }
 
     protected virtual void PlanName(ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan)
@@ -302,6 +329,9 @@ public partial class CatalogProductSetupPart
                 return result;
             }
 
+            // Linked to its property, as ItemService links the values it loads: the property's rules check a value through
+            // it (HasPropertiesValidator), in the plan and in the save.
+            propertyValue.Property = property;
             propertyValue.PropertyId = property.Id;
             propertyValue.PropertyName = property.Name;
             propertyValue.ValueType = property.ValueType;

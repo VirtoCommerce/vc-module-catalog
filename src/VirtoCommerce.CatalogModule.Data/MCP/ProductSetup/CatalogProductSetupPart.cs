@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using VirtoCommerce.AssetsModule.Core.Assets;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
@@ -23,7 +24,8 @@ namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 // rules (X-Catalog lists products from the search index with is:product, status:visible, the store's catalog in
 // __outline and the date window; X-Catalog and X-Cart sell only an active, buyable product that the index finds). Catalog
 // cannot call those modules, as they depend on it: each rule is a protected virtual method, so a solution that changes
-// the storefront's rules changes the check the same way.
+// the storefront's rules changes the check the same way. Its plan checks a product with the validators ItemService saves
+// it with, the ones the platform registers, so a solution's own validators check it too.
 public partial class CatalogProductSetupPart(
     IProductSetupFindings setupFindings,
     ProductIndexingTexts indexingTexts,
@@ -33,7 +35,9 @@ public partial class CatalogProductSetupPart(
     IPropertyDictionaryItemSearchService dictionaryItemSearchService,
     ListEntryMover<CatalogProduct> productMover,
     IBlobStorageProvider blobStorageProvider,
-    ProductImagePaths imagePaths)
+    ProductImagePaths imagePaths,
+    AbstractValidator<CatalogProduct> productValidator,
+    AbstractValidator<IHasProperties> propertiesValidator)
     : IProductSetupState, IProductSetupCheck, IProductSetupSection
 {
     public const string PartName = "product";

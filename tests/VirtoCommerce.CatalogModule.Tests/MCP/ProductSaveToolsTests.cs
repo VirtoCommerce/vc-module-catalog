@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CatalogModule.Core.Extensions;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
@@ -747,6 +748,80 @@ public class ProductSaveToolsTests
         Assert.Equal(1, json.GetProperty("update_count").GetInt32());
     }
 
+    // A row the save would refuse, by the validators ItemService checks a product with, is refused in the plan with their
+    // messages, before the approval: the other rows are planned, and no batch of the job fails on it.
+    [Fact]
+    public async Task SaveProducts_ARowTheSaveWouldRefuse_IsRefusedInThePlan()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Properties.Add(CreateProperty("p-part", "part_code", PropertyValueType.ShortText, regExp: "^[0-9]+$"));
+        await using var harness = CreateHarness(data);
+        var longSku = new string('N', 65);
+        object[] rows =
+        [
+            new { sku = "NEW-1", name = "Inkjet 5", category = "Printers" },
+            new { sku = "N&2", name = "Ampersand", category = "Printers" },
+            new { sku = longSku, name = "Long SKU", category = "Printers" },
+            new { sku = "X-100", name = new string('n', 1025) },
+            new { sku = "X-200", properties = new { part_code = "A-12" } },
+        ];
+
+        // Act
+        var result = await SaveAsync(harness, ProductManager(), StoreX, rows);
+
+        // Assert
+        var json = result.EnsureSucceeded().Json;
+        Assert.Equal(["NEW-1: -> created: Inkjet 5"], GetChanges(json));
+        Assert.Equal(4, json.GetProperty("refused_count").GetInt32());
+        var refused = GetRefusals(json);
+        Assert.Equal("SKU 'N&2' cannot be saved: product code contains illegal chars.", refused[2]);
+        Assert.Equal($"SKU '{longSku}' cannot be saved: The length of 'Code' must be 64 characters or fewer. You entered 65 characters.", refused[3]);
+        Assert.Equal("SKU 'X-100' cannot be saved: The length of 'Name' must be 1024 characters or fewer. You entered 1025 characters.", refused[4]);
+        Assert.Equal("SKU 'X-200' cannot be saved: 'part_code' is not in the correct format.", refused[5]);
+        Assert.Empty(data.Writes);
+    }
+
+    // The plan checks with the validators the platform registers: a solution's own validator, registered in their place,
+    // checks the rows too.
+    [Fact]
+    public async Task SaveProducts_ASolutionsOwnValidator_ChecksTheRows()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData(), x => x.AddSingleton<AbstractValidator<CatalogProduct>, VendorRequiredValidator>());
+
+        // Act
+        var result = await SaveAsync(harness, ProductManager(), StoreX, [new { sku = "NEW-1", name = "Inkjet 5", category = "Printers" }]);
+
+        // Assert
+        Assert.Equal("Nothing to change: 1 row refused, the others change nothing. Row 1 (NEW-1): SKU 'NEW-1' cannot be saved: A product needs a vendor.",
+            result.Error);
+    }
+
+    // The part saves only a new product and one the row changes: a product saved before with what the validators refuse now
+    // is not refused for it when the row changes nothing of it, or only another part's section; a row that changes it is.
+    [Fact]
+    public async Task SaveProducts_AnOldBreachOfAProductTheRowDoesNotChange_RefusesNothing()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Products.Add(new CatalogProduct { Id = "x-old", Code = "OLD&1", Name = "Old SKU", CatalogId = CatalogX, CategoryId = PrintersX, Properties = [] });
+        await using var harness = CreateHarness(data, x => x.AddProductSetupPart<TestPricePart>());
+        var pricing = McpTestUser.Create("pricing").WithPermissions(["catalog:access", "store:read", .. CatalogReadPermissions, "catalog:update", "pricing:update"]);
+
+        // Act
+        var unchanged = await SaveAsync(harness, pricing, StoreX, [new { sku = "X-100", name = "Laser printer II" }, new { sku = "OLD&1", name = "Old SKU" }]);
+        var priceOnly = await SaveAsync(harness, pricing, StoreX, [new { sku = "OLD&1", price = new { list = 5m } }]);
+        var changed = await SaveAsync(harness, pricing, StoreX, [new { sku = "OLD&1", name = "Old SKU II" }]);
+
+        // Assert
+        var json = unchanged.EnsureSucceeded().Json;
+        Assert.Equal((1, 0), (json.GetProperty("unchanged_count").GetInt32(), json.GetProperty("refused_count").GetInt32()));
+        Assert.Equal(["price.list: -> 5"], GetChanges(priceOnly.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal("Nothing to change: 1 row refused, the others change nothing. Row 1 (OLD&1): SKU 'OLD&1' cannot be saved: product code contains " +
+            "illegal chars.", changed.Error);
+    }
+
     // The table shows what each row does: a new product created with its name, cut after 55 characters; an existing one
     // updated, with its name before the row renames it and the fields the row changes.
     [Fact]
@@ -1111,9 +1186,10 @@ public class ProductSaveToolsTests
         return context;
     }
 
-    private static Property CreateProperty(string id, string name, PropertyValueType valueType, bool dictionary = false)
+    // regExp: the rule its values must match, linked to the property as PropertyService loads a rule.
+    private static Property CreateProperty(string id, string name, PropertyValueType valueType, bool dictionary = false, string regExp = null)
     {
-        return new Property
+        var property = new Property
         {
             Id = id,
             Name = name,
@@ -1124,6 +1200,13 @@ public class ProductSaveToolsTests
             Dictionary = dictionary,
             DisplayNames = [],
         };
+
+        if (regExp != null)
+        {
+            property.ValidationRules = [new PropertyValidationRule { RegExp = regExp, PropertyId = id, Property = property }];
+        }
+
+        return property;
     }
 
     // The refused rows the warnings name, by row: "Row 3 (NEW-3): <reason>".
@@ -1160,6 +1243,15 @@ public class ProductSaveToolsTests
     private static int Count(JsonElement element, string name)
     {
         return element.GetProperty(name).GetInt32();
+    }
+
+    // A solution's product validator, which asks for a vendor.
+    private sealed class VendorRequiredValidator : AbstractValidator<CatalogProduct>
+    {
+        public VendorRequiredValidator()
+        {
+            RuleFor(x => x.Vendor).NotEmpty().WithMessage("A product needs a vendor.");
+        }
     }
 
     // A part that plans no change and notes something of every row it plans.
