@@ -181,7 +181,7 @@ public class CatalogChangePlanner(
 
     protected virtual async Task<bool> PlanAddLinkAsync(CatalogChangePlan plan, int number, AddLinkChange request)
     {
-        var into = string.IsNullOrWhiteSpace(request.Into) ? plan.Draft.Root : await FindCategoryAsync(plan.Draft, request.Into);
+        var into = await FindCategoryOrRootAsync(plan.Draft, request.Into);
         await PlanLinkAsync(plan, number, into, request);
 
         return true;
@@ -220,7 +220,7 @@ public class CatalogChangePlanner(
     protected virtual async Task<bool> PlanRemoveLinkAsync(CatalogChangePlan plan, int number, RemoveLinkChange request)
     {
         var draft = plan.Draft;
-        var from = string.IsNullOrWhiteSpace(request.From) ? draft.Root : await FindCategoryAsync(draft, request.From);
+        var from = await FindCategoryOrRootAsync(draft, request.From);
         var source = await linkPlanner.ResolveAsync(draft.User, request);
         var place = draftTree.Describe(draft, from);
         var key = linkPlanner.GetLinkKey(from, source);
@@ -336,7 +336,7 @@ public class CatalogChangePlanner(
 
     protected virtual async Task<bool> PlanAddCategoryAsync(CatalogChangePlan plan, int number, AddCategoryChange request)
     {
-        var parent = string.IsNullOrWhiteSpace(request.Parent) ? plan.Draft.Root : await FindCategoryAsync(plan.Draft, request.Parent);
+        var parent = await FindCategoryOrRootAsync(plan.Draft, request.Parent);
         var name = RequireName(request.Name, "name is required: the new category's name.");
 
         await EnsureNameIsFreeAsync(plan.Draft, parent, name, except: null);
@@ -375,7 +375,7 @@ public class CatalogChangePlanner(
     protected virtual async Task<bool> PlanMoveCategoryAsync(CatalogChangePlan plan, int number, MoveCategoryChange request)
     {
         var node = await FindSavedCategoryAsync(plan.Draft, request.Category, "add it under its parent instead");
-        var parent = string.IsNullOrWhiteSpace(request.Parent) ? plan.Draft.Root : await FindCategoryAsync(plan.Draft, request.Parent);
+        var parent = await FindCategoryOrRootAsync(plan.Draft, request.Parent);
         var label = draftTree.Describe(plan.Draft, node);
 
         if (parent == node.Parent)
@@ -383,12 +383,9 @@ public class CatalogChangePlanner(
             throw new McpException($"It changes nothing: {label} is under {DescribePlace(parent)} already.");
         }
 
-        for (var above = parent; above != null; above = above.Parent)
+        if (IsUnder(parent, node))
         {
-            if (above == node)
-            {
-                throw new McpException($"{label} cannot go under itself or one of its own subcategories.");
-            }
+            throw new McpException($"{label} cannot go under itself or one of its own subcategories.");
         }
 
         await EnsureNameIsFreeAsync(plan.Draft, parent, node.Category.Name, except: node);
@@ -446,7 +443,7 @@ public class CatalogChangePlanner(
 
     protected virtual async Task<bool> PlanAddPropertyAsync(CatalogChangePlan plan, int number, AddPropertyChange request)
     {
-        var owner = string.IsNullOrWhiteSpace(request.Category) ? plan.Draft.Root : await FindCategoryAsync(plan.Draft, request.Category);
+        var owner = await FindCategoryOrRootAsync(plan.Draft, request.Category);
         var name = RequireName(request.Property?.Name, "property is required: { name, display_name?, type?, required?, multivalue?, values?, applies_to? }.");
 
         if ((await draftTree.GetPropertiesAsync(owner)).Any(x => x.Name.EqualsIgnoreCase(name)))
@@ -1078,6 +1075,12 @@ public class CatalogChangePlanner(
         }
 
         return node;
+    }
+
+    // A category of the catalog by its path or id, as FindCategoryAsync finds it; left out, the catalog's root.
+    private async Task<CatalogDraftCategory> FindCategoryOrRootAsync(CatalogDraft draft, string pathOrId)
+    {
+        return string.IsNullOrWhiteSpace(pathOrId) ? draft.Root : await FindCategoryAsync(draft, pathOrId);
     }
 
     // A saved category: one the call adds is refused, with what to do instead.

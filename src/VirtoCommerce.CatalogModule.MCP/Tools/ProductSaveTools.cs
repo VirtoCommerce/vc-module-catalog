@@ -142,7 +142,7 @@ public class ProductSaveTools(
         }
 
         var shown = McpShortening.ShortenList(refused);
-        var named = string.Join(" ", shown.Select(GetRefusalText));
+        var named = string.Join(" ", shown.Select(ProductRowTexts.GetRefusalText));
         var more = refused.Count > shown.Count ? $" And {refused.Count - shown.Count} more refused rows." : string.Empty;
 
         return $"Nothing to change: {CountRows(refused.Count)} refused, the others change nothing. {named}{more}";
@@ -203,7 +203,7 @@ public class ProductSaveTools(
         var shown = McpShortening.ShortenList(refused);
         preview.Warnings.Add($"{CountRows(refused.Count)} refused: approval saves the others." +
             (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
-        preview.Warnings.AddRange(shown.Select(GetRefusalText));
+        preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
     }
 
     // What the parts found worth a warning, once each: up to 30, else the first 20 and how many others.
@@ -267,23 +267,18 @@ public class ProductSaveTools(
         return shortened;
     }
 
-    protected static string GetRefusalText(ProductSetupRow row)
-    {
-        return $"Row {row.Number}{GetSkuText(row)}: {string.Join(" ", row.GetErrors())}";
-    }
-
     // "Creates 300 products. By category: Clothing > Jackets 84, Camping > Tents 24. Unchanged: 2 rows."
     protected static string GetSummary(ProductSavePreview preview, string categories)
     {
         var parts = new List<string>();
         if (preview.CreateCount > 0)
         {
-            parts.Add($"creates {CountProducts(preview.CreateCount)}");
+            parts.Add($"creates {ProductRowTexts.CountProducts(preview.CreateCount)}");
         }
 
         if (preview.UpdateCount > 0)
         {
-            parts.Add($"updates {CountProducts(preview.UpdateCount)}");
+            parts.Add($"updates {ProductRowTexts.CountProducts(preview.UpdateCount)}");
         }
 
         var summary = string.Join(" and ", parts);
@@ -305,15 +300,5 @@ public class ProductSaveTools(
     protected static string CountRows(int count)
     {
         return count == 1 ? "1 row" : string.Create(CultureInfo.InvariantCulture, $"{count:N0} rows");
-    }
-
-    protected static string CountProducts(int count)
-    {
-        return count == 1 ? "1 product" : string.Create(CultureInfo.InvariantCulture, $"{count:N0} products");
-    }
-
-    protected static string GetSkuText(ProductSetupRow row)
-    {
-        return string.IsNullOrEmpty(row.Sku) ? string.Empty : $" ({row.Sku})";
     }
 }

@@ -15,6 +15,7 @@ using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.StoreModule.Core.Model;
+using VirtoCommerce.StoreModule.Core.Security;
 using VirtoCommerce.StoreModule.Core.Services;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
 using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security.Permissions;
@@ -35,7 +36,7 @@ public class CatalogAccess(
     ICatalogService catalogService,
     IProductSetupService productSetupService)
 {
-    public const string StoreScopeType = "StoreSelectedScope";
+    public const string StoreScopeType = nameof(StoreSelectedScope);
 
     // Gate 1: the store, with McpForbiddenException when the user may not read it.
     public virtual async Task<Store> GetReadableStoreAsync(ClaimsPrincipal user, string storeId)

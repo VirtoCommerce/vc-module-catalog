@@ -53,7 +53,7 @@ namespace VirtoCommerce.CatalogModule.Tests.MCP;
 public static class CatalogToolsTestContext
 {
     public const string PublicOrigin = "https://admin.example.com";
-    public const string CatalogScope = "SelectedCatalogScope";
+    public const string CatalogScope = ProductSetupPermissions.CatalogScopeType;
 
     private static readonly Lock _jsonLock = new();
     private static IOptions<MvcNewtonsoftJsonOptions> _jsonOptions;

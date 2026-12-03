@@ -11,6 +11,7 @@ using ModelContextProtocol.Server;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
@@ -30,7 +31,7 @@ public partial class CatalogSetupTools
     public const int MaxLinks = 100;
 
     // The catalogs table holds names of up to 128 characters.
-    public const int MaxCatalogNameLength = 128;
+    public const int MaxCatalogNameLength = CatalogStoreSetupPart.MaxNameLength;
 
     [McpServerTool(Name = "create_virtual_catalog", ReadOnly = false, Destructive = false, Idempotent = false)]
     [McpPermission(CatalogPermissions.Create)]
@@ -225,36 +226,12 @@ public partial class CatalogSetupTools
 
     protected virtual IList<VirtualCatalogCategory> ReadVirtualCategories(List<JsonElement> categories, IList<string> errors)
     {
-        var result = new List<VirtualCatalogCategory>();
-
-        for (var i = 0; i < (categories?.Count ?? 0); i++)
-        {
-            var category = Read<VirtualCatalogCategory>(categories[i], $"categories[{i}]", errors);
-
-            if (category != null)
-            {
-                result.Add(category);
-            }
-        }
-
-        return result;
+        return ReadEach<VirtualCatalogCategory>(categories, "categories", errors);
     }
 
     protected virtual IList<CatalogLinkRequest> ReadLinks(List<JsonElement> links, string path, IList<string> errors)
     {
-        var result = new List<CatalogLinkRequest>();
-
-        for (var i = 0; i < (links?.Count ?? 0); i++)
-        {
-            var link = Read<CatalogLinkRequest>(links[i], $"{path}[{i}]", errors);
-
-            if (link != null)
-            {
-                result.Add(link);
-            }
-        }
-
-        return result;
+        return ReadEach<CatalogLinkRequest>(links, path, errors);
     }
 
     // A virtual catalog is built from its own categories and the links into them: a call names one at least, and stays within

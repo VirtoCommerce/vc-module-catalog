@@ -14,9 +14,6 @@ public class CatalogTreeNode
     // The ids from the browsed catalog down to the category, the catalog first: the category's outline there.
     public IList<string> OutlineIds { get; set; } = [];
 
-    // 1 for a category at the catalog's root.
-    public int Depth { get; set; }
-
     // Linked into its parent, or into the catalog's root, rather than a subcategory of it.
     public bool IsLinked { get; set; }
 

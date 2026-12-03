@@ -7,8 +7,10 @@ using VirtoCommerce.Seo.Core.Models;
 namespace VirtoCommerce.CatalogModule.Core.Services;
 
 // The SEO records of catalogs, categories and products that have none, and what the products API does to a product
-// before saving it. The catalogs, categories and products APIs, the store setup, the catalog manager tools and the JSON
-// import use it. A solution changes it with AbstractTypeFactory<CatalogSeoInfoDefaults>.OverrideType.
+// before saving it. Catalogs get theirs here in the catalogs API, the store setup, the catalog manager tools and the JSON
+// import; categories in the categories API and the catalog manager tools; products in the products API and the product
+// setup. The JSON import gives a category its record itself, and a product none. A solution changes it with
+// AbstractTypeFactory<CatalogSeoInfoDefaults>.OverrideType.
 public class CatalogSeoInfoDefaults
 {
     // A catalog without an SEO record gets one in its default language: slug "catalog", title "Catalog".

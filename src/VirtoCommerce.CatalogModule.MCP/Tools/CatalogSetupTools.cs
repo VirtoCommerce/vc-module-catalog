@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Linq;
 using System.Security.Claims;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -70,13 +69,6 @@ public partial class CatalogSetupTools(
         CatalogChangeOperations.AddCategory, CatalogChangeOperations.RenameCategory, CatalogChangeOperations.MoveCategory,
         CatalogChangeOperations.RemoveCategory, CatalogChangeOperations.AddLink, CatalogChangeOperations.RemoveLink,
     ];
-
-    // Inputs are read with the names the agent sees. A field a node or a change does not have is refused, not ignored,
-    // so a misspelled field never changes nothing silently.
-    private static readonly JsonSerializerOptions _inputOptions = new(McpSerialization.Options)
-    {
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    };
 
     [McpServerTool(Name = "setup_catalog", ReadOnly = false, Destructive = false, Idempotent = true)]
     [McpPermission(CatalogPermissions.CategoriesCreate)]
@@ -207,18 +199,8 @@ public partial class CatalogSetupTools(
             throw new McpException("categories is empty: send the top-level categories, each with its properties and children.");
         }
 
-        var result = new List<CatalogSetupCategory>();
         var errors = new List<string>();
-
-        for (var i = 0; i < categories.Count; i++)
-        {
-            var category = Read<CatalogSetupCategory>(categories[i], $"categories[{i}]", errors);
-
-            if (category != null)
-            {
-                result.Add(category);
-            }
-        }
+        var result = ReadEach<CatalogSetupCategory>(categories, "categories", errors);
 
         if (errors.Count > 0)
         {
@@ -317,7 +299,28 @@ public partial class CatalogSetupTools(
         return (T)Read(json, typeof(T), path, errors);
     }
 
-    // One input object; a field it does not have, or a value of the wrong kind, is an error with its path.
+    // Each element read with Read<T> at its path, "categories[0]" and on; an element that cannot be read adds its error and
+    // is left out.
+    private List<T> ReadEach<T>(List<JsonElement> elements, string path, IList<string> errors)
+        where T : class
+    {
+        var result = new List<T>();
+
+        for (var i = 0; i < (elements?.Count ?? 0); i++)
+        {
+            var item = Read<T>(elements[i], $"{path}[{i}]", errors);
+
+            if (item != null)
+            {
+                result.Add(item);
+            }
+        }
+
+        return result;
+    }
+
+    // One input object, read as InputJson reads it; a field it does not have, or a value of the wrong kind, is an error with
+    // its path.
     protected virtual object Read(JsonElement json, Type type, string path, IList<string> errors)
     {
         if (json.ValueKind != JsonValueKind.Object)
@@ -328,12 +331,12 @@ public partial class CatalogSetupTools(
 
         try
         {
-            return json.Deserialize(type, _inputOptions);
+            return json.Deserialize(type, InputJson.Options);
         }
         catch (JsonException ex)
         {
             var at = string.IsNullOrEmpty(ex.Path) || ex.Path == "$" ? path : $"{path}{ex.Path.TrimStart('$')}";
-            errors.Add(ex.Message.Contains("could not be mapped", StringComparison.Ordinal)
+            errors.Add(InputJson.IsUnmappedField(ex.Message)
                 ? $"{at}: not a field it takes. The tool's description lists the fields."
                 : $"{at}: a value of the wrong kind. The tool's description lists the fields.");
 

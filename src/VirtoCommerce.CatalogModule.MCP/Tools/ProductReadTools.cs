@@ -56,7 +56,7 @@ public class ProductReadTools(
     // What a row of a list needs of a product: its outlines give its category path in the store.
     public const string RowResponseGroup = $"{nameof(ItemResponseGroup.ItemInfo)},{nameof(ItemResponseGroup.Outlines)}";
 
-    public const string OtherCatalogsNote = "This store also sells products of catalogs you may not read: they are not shown or counted.";
+    public const string OtherCatalogsNote = CatalogOverviewTools.OtherCatalogsNote;
 
     public const string NotExactNote = "Products of these catalogs that are also linked into catalogs you may not read are left out of " +
         "the search index's lists and figures; find_products_not_for_sale with skus checks them.";

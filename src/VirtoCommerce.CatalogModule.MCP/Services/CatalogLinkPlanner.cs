@@ -227,7 +227,7 @@ public class CatalogLinkPlanner(
     }
 
     // The category's path in its own catalog: "Printers > Inkjet Printers".
-    protected virtual string GetOwnPath(Category category)
+    public virtual string GetOwnPath(Category category)
     {
         var outline = category.Outlines?.FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(category.CatalogId) == true);
 

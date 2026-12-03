@@ -20,13 +20,8 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // own terms come from StorefrontProductIndex, which the store's readiness rule uses too.
 public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProductIndex storefront)
 {
-    public const string OutlineField = StorefrontProductIndex.OutlineField;
     public const string CatalogField = StorefrontProductIndex.CatalogField;
-    public const string IsField = StorefrontProductIndex.IsField;
-    public const string StatusField = StorefrontProductIndex.StatusField;
-    public const string StartDateField = StorefrontProductIndex.StartDateField;
-    public const string EndDateField = StorefrontProductIndex.EndDateField;
-    public const string ModifiedDateField = "modifieddate";
+    public const string ModifiedDateField = ProductSetupService.IndexFields.ModifiedDate;
     public const string NameSortField = "__sort";
 
     // How many of the user's products of the store the filter matches; 0 without a catalog the user may read.

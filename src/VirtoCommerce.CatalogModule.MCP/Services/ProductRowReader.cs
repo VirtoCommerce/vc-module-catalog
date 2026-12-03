@@ -5,7 +5,6 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.MCP.Core;
@@ -18,12 +17,6 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // row only: the other rows of the call go on.
 public class ProductRowReader(IProductSetupService setupService)
 {
-    // Inputs are read with the names the agent sees; a field a section does not have is refused, not ignored.
-    private static readonly JsonSerializerOptions _options = new(McpSerialization.Options)
-    {
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    };
-
     // Catalog's fields as the agent writes them: sku, name, category, parent_sku and the others.
     public static IReadOnlyList<string> CatalogFields { get; } = typeof(CatalogProductSection).GetProperties()
         .Select(x => McpSerialization.Options.PropertyNamingPolicy?.ConvertName(x.Name) ?? x.Name)
@@ -92,7 +85,8 @@ public class ProductRowReader(IProductSetupService setupService)
     {
         try
         {
-            return element.Deserialize(type, _options);
+            // A field a section does not have is refused, not ignored.
+            return element.Deserialize(type, InputJson.Options);
         }
         catch (JsonException ex)
         {
@@ -119,7 +113,7 @@ public class ProductRowReader(IProductSetupService setupService)
     // The field an unmapped-member error names ("The JSON property 'colour' could not be mapped ..."); null for another error.
     protected virtual string GetUnmappedField(string message)
     {
-        if (message?.Contains("could not be mapped", StringComparison.Ordinal) != true)
+        if (!InputJson.IsUnmappedField(message))
         {
             return null;
         }

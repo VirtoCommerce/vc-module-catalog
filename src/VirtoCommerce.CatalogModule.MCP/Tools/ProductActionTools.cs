@@ -187,11 +187,11 @@ public class ProductActionTools(
         }
 
         var shown = McpShortening.ShortenList(refused);
-        var named = string.Join(" ", shown.Select(GetRefusalText));
+        var named = string.Join(" ", shown.Select(ProductRowTexts.GetRefusalText));
         var more = refused.Count > shown.Count ? $" And {refused.Count - shown.Count} more refused products." : string.Empty;
         var others = refused.Count < rows.Count ? ", the others are so already" : string.Empty;
 
-        return $"Nothing to change: {CountProducts(refused.Count)} refused{others}. {named}{more}";
+        return $"Nothing to change: {ProductRowTexts.CountProducts(refused.Count)} refused{others}. {named}{more}";
     }
 
     // The dry run's preview: what approval would change, as the requester may read it. The Agent approvals screen draws its
@@ -229,9 +229,9 @@ public class ProductActionTools(
         if (refused.Count > 0)
         {
             var shown = McpShortening.ShortenList(refused);
-            preview.Warnings.Add($"{CountProducts(refused.Count)} refused: approval {(isDelete ? "deletes" : "changes")} the others." +
+            preview.Warnings.Add($"{ProductRowTexts.CountProducts(refused.Count)} refused: approval {(isDelete ? "deletes" : "changes")} the others." +
                 (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
-            preview.Warnings.AddRange(shown.Select(GetRefusalText));
+            preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
         }
 
         if (!isDelete)
@@ -268,7 +268,7 @@ public class ProductActionTools(
     // "Deletes 165 products and their 135 variations. By category: Clothing > Jackets 84, Camping > Tents 24."
     protected virtual string GetSummary(string action, string mode, ProductActionPreview preview, string categories)
     {
-        var count = CountProducts(preview.DeleteCount ?? preview.ChangeCount ?? 0);
+        var count = ProductRowTexts.CountProducts(preview.DeleteCount ?? preview.ChangeCount ?? 0);
         var summary = action switch
         {
             ProductActions.Delete when preview.VariationCount > 0 => $"Deletes {count} and their {CountVariations(preview.VariationCount.Value)}.",
@@ -281,12 +281,12 @@ public class ProductActionTools(
 
         if (preview.UnchangedCount > 0)
         {
-            summary += $" Unchanged: {CountProducts(preview.UnchangedCount.Value)}.";
+            summary += $" Unchanged: {ProductRowTexts.CountProducts(preview.UnchangedCount.Value)}.";
         }
 
         if (preview.RefusedCount > 0)
         {
-            summary += $" Refused: {CountProducts(preview.RefusedCount)}.";
+            summary += $" Refused: {ProductRowTexts.CountProducts(preview.RefusedCount)}.";
         }
 
         return summary;
@@ -294,7 +294,7 @@ public class ProductActionTools(
 
     protected virtual string GetTitle(string action, string mode, int count, string storeName)
     {
-        var products = CountProducts(count);
+        var products = ProductRowTexts.CountProducts(count);
 
         return action switch
         {
@@ -320,28 +320,13 @@ public class ProductActionTools(
         };
     }
 
-    protected static string GetRefusalText(ProductSetupRow row)
-    {
-        return $"Row {row.Number}{GetSkuText(row)}: {string.Join(" ", row.GetErrors())}";
-    }
-
     protected static int GetVariationCount(ProductActionPlan plan, ProductSetupRow row)
     {
         return plan.Variations.TryGetValue(row.Product.Id, out var ids) ? ids.Count : 0;
     }
 
-    protected static string CountProducts(int count)
-    {
-        return count == 1 ? "1 product" : string.Create(CultureInfo.InvariantCulture, $"{count:N0} products");
-    }
-
     protected static string CountVariations(int count)
     {
         return count == 1 ? "1 variation" : string.Create(CultureInfo.InvariantCulture, $"{count:N0} variations");
-    }
-
-    protected static string GetSkuText(ProductSetupRow row)
-    {
-        return string.IsNullOrEmpty(row.Sku) ? string.Empty : $" ({row.Sku})";
     }
 }

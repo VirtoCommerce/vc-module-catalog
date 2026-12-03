@@ -274,10 +274,11 @@ public class ProductActionPlanner(
         }
 
         var findings = await setupService.CheckAsync(view.Store, rows.Select(x => x.Product).ToList());
+        var findingsByProduct = findings.ToLookup(x => x.ObjectId, StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in rows)
         {
-            var blocking = findings.Where(x => x.ObjectId.EqualsIgnoreCase(row.Product.Id) && setupService.BlocksSale(x)).ToList();
+            var blocking = findingsByProduct[row.Product.Id].Where(setupService.BlocksSale).ToList();
 
             if (blocking.Count > 0)
             {

@@ -162,7 +162,6 @@ public class CatalogTree(
         node.Category = category;
         node.OutlineIds = items.Select(x => x.Id).ToList();
         node.Path = string.Join(PathSeparator, items.Skip(1).Select(x => x.Name));
-        node.Depth = items.Count - 1;
         node.IsLinked = !category.CatalogId.EqualsIgnoreCase(catalog.Id);
 
         return node;
@@ -203,7 +202,6 @@ public class CatalogTree(
         node.Category = category;
         node.OutlineIds = (parent?.OutlineIds ?? [catalog.Id]).Append(category.Id).ToList();
         node.Path = parent == null ? category.Name : $"{parent.Path}{PathSeparator}{category.Name}";
-        node.Depth = (parent?.Depth ?? 0) + 1;
         node.IsLinked = isLinked;
 
         return node;

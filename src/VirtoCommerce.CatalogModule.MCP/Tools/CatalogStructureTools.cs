@@ -32,9 +32,9 @@ public class CatalogStructureTools(
     CatalogTree tree,
     CatalogReach reach,
     CatalogBackOfficeLinks links,
+    CatalogLinkPlanner linkPlanner,
     ICatalogService catalogService,
     IItemService itemService,
-    IProductSearchService productSearchService,
     ILinkSearchService linkSearchService,
     IPropertyDictionaryItemSearchService dictionaryItemSearchService)
 {
@@ -316,23 +316,15 @@ public class CatalogStructureTools(
 
     // The products of the category's own catalog in its subtree, in the database: the cost grows with the subtree, not the
     // catalog. Products of other catalogs linked into the subtree are not counted.
-    protected virtual async Task<int> CountProductsAsync(Category category)
+    protected virtual Task<int> CountProductsAsync(Category category)
     {
-        var criteria = AbstractTypeFactory<ProductSearchCriteria>.TryCreateInstance();
-        criteria.CatalogIds = [category.CatalogId];
-        criteria.CategoryIds = [category.Id];
-        criteria.SearchInChildren = true;
-        criteria.Take = 0;
-
-        return (await productSearchService.SearchNoCloneAsync(criteria)).TotalCount;
+        return linkPlanner.CountProductsAsync(category);
     }
 
     // The category's path in its own catalog: "Printers > Inkjet Printers".
     protected virtual string GetOwnPath(Category category)
     {
-        var outline = category.Outlines?.FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(category.CatalogId) == true);
-
-        return outline == null ? category.Name : string.Join(CatalogTree.PathSeparator, outline.Items.Skip(1).Select(x => x.Name));
+        return linkPlanner.GetOwnPath(category);
     }
 
     // The properties a category adds: its own, not the ones it inherits.

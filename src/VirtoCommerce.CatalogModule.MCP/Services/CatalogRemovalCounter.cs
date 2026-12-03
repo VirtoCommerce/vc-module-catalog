@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.Repositories;
 using VirtoCommerce.CatalogModule.Data.Search.Indexing;
 using VirtoCommerce.CatalogModule.MCP.Models;
@@ -26,7 +27,7 @@ public class CatalogRemovalCounter(
     IOptions<SearchOptions> searchOptions,
     ILogger<CatalogRemovalCounter> logger)
 {
-    public const string CatalogField = "catalog";
+    public const string CatalogField = StorefrontProductIndex.CatalogField;
 
     // The split point of the "any value" filters: two half-open ranges around one value cover every value, and every
     // search provider answers ranges the same way.
