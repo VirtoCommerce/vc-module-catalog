@@ -33,16 +33,14 @@
         />
         <VcCard :header="$t('CATALOG.MEASURES.UNITS')">
           <template #actions>
-            <div @click.stop>
-              <VcButton
-                size="sm"
-                variant="secondary"
-                icon="lucide-plus"
-                @click="editUnit()"
-              >
-                {{ $t("CATALOG.MEASURES.ADD_UNIT") }}
-              </VcButton>
-            </div>
+            <VcButton
+              size="sm"
+              variant="secondary"
+              icon="lucide-plus"
+              @click="editUnit()"
+            >
+              {{ $t("CATALOG.MEASURES.ADD_UNIT") }}
+            </VcButton>
           </template>
           <VcDataTable
             :items="units"

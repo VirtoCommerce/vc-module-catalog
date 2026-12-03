@@ -54,17 +54,15 @@
         </VcCard>
         <VcCard :header="$t('CATALOG.STORE.CLAUSES')">
           <template #actions>
-            <div @click.stop>
-              <VcButton
-                v-if="canEditExpression"
-                size="sm"
-                variant="secondary"
-                icon="lucide-plus"
-                @click="(item.clauses ??= []).push({ field: '', isDescending: false })"
-              >
-                {{ $t("CATALOG.STORE.ADD_CLAUSE") }}
-              </VcButton>
-            </div>
+            <VcButton
+              v-if="canEditExpression"
+              size="sm"
+              variant="secondary"
+              icon="lucide-plus"
+              @click="(item.clauses ??= []).push({ field: '', isDescending: false })"
+            >
+              {{ $t("CATALOG.STORE.ADD_CLAUSE") }}
+            </VcButton>
           </template>
           <div class="catalog-card">
             <VcRow

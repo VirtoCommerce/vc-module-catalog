@@ -393,38 +393,45 @@ init();
 watch(keyword, () => pagination.setPage(1));
 watch([keyword, sortExpression, () => pagination.skip], debounce(load, 300));
 
-async function navigate() {
-  selection.value = [];
-  keyword.value = "";
-  pagination.setPage(1);
-  if (!pick.value) await closeChildren();
-  await load();
+async function navigate(change: () => void) {
+  const go = async () => {
+    change();
+    selection.value = [];
+    keyword.value = "";
+    pagination.setPage(1);
+    await load();
+  };
+  if (pick.value) await go();
+  else await closeChildren(go);
 }
 
 /** -1 = catalogs root (picker), 0 = catalog root, n = n-th category of the path */
 function goTo(level: number) {
-  if (level < 0) {
-    catalog.value = undefined;
-    catalogId.value = undefined;
-    path.value = [];
-  } else path.value = path.value.slice(0, level);
-  navigate();
+  navigate(() => {
+    if (level < 0) {
+      catalog.value = undefined;
+      catalogId.value = undefined;
+      path.value = [];
+    } else path.value = path.value.slice(0, level);
+  });
 }
 
 function onRowClick(event: { data: Entry }) {
   const e = event.data;
   if (e.type === "catalog") {
-    catalog.value = e as Catalog;
-    catalogId.value = e.id;
-    path.value = [];
-    navigate();
+    navigate(() => {
+      catalog.value = e as Catalog;
+      catalogId.value = e.id;
+      path.value = [];
+    });
   } else if (e.type === "category" && global.value) {
     // a search result opens its own catalog list at that category (legacy opens a new browse level)
     openBlade({ name: "CatalogBrowse", param: e.catalogId, options: { categoryId: e.id, categoryName: e.name } });
   } else if (e.type === "category") {
-    const linked = browsingLinked.value || (isVirtual.value && !!linkHere(e));
-    path.value = [...path.value, { id: e.id!, name: e.name, linked }];
-    navigate();
+    navigate(() => {
+      const linked = browsingLinked.value || (isVirtual.value && !!linkHere(e));
+      path.value = [...path.value, { id: e.id!, name: e.name, linked }];
+    });
   } else if (!pick.value) {
     openProduct(e.id);
   }
@@ -484,19 +491,20 @@ async function remove(items: Entry[]) {
   const links = items.filter((e) => isVirtual.value && (e.type === "product" || linkHere(e)));
   const ids = items.filter((e) => !links.includes(e)).map((e) => e.id!);
   const message = t("CATALOG.BROWSE.DELETE_CONFIRM", { count: ids.length, links: links.length });
-  if (!(await showConfirmation(message))) return;
-  loading.value = true;
-  try {
-    await closeChildren();
-    if (links.length)
-      await api.listEntries.deleteLinks(
-        links.map((e) => ({ listEntryId: e.id, listEntryType: e.type, catalogId: catalogId.value, categoryId: categoryId.value })),
-      );
-    if (ids.length) await api.listEntries.delete({ objectIds: ids });
-  } finally {
-    selection.value = [];
-    await load();
-  }
+  await closeChildren(async () => {
+    if (!(await showConfirmation(message))) return;
+    loading.value = true;
+    try {
+      if (links.length)
+        await api.listEntries.deleteLinks(
+          links.map((e) => ({ listEntryId: e.id, listEntryType: e.type, catalogId: catalogId.value, categoryId: categoryId.value })),
+        );
+      if (ids.length) await api.listEntries.delete({ objectIds: ids });
+    } finally {
+      selection.value = [];
+      await load();
+    }
+  });
 }
 
 async function paste() {

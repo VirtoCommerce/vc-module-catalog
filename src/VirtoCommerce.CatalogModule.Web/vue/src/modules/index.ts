@@ -9,13 +9,13 @@ import { placeSearchIndexWidget } from "./searchIndexWidget";
 import "./styles.scss";
 
 // Widgets the legacy catalog registered into the Store details blade ("storeDetail")
-for (const [id, icon, title, key] of [
-  ["CatalogStoreBrands", "lucide-award", "Brands", "CATALOG.STORE.BRANDS"],
-  ["CatalogStoreSearch", "lucide-sliders-horizontal", "Search configuration", "CATALOG.STORE.SEARCH"],
+for (const [id, icon, key] of [
+  ["CatalogStoreBrands", "lucide-award", "CATALOG.STORE.BRANDS"],
+  ["CatalogStoreSearch", "lucide-sliders-horizontal", "CATALOG.STORE.SEARCH"],
 ]) {
   registerExternalWidget({
     id,
-    title,
+    title: key,
     component: markRaw(defineComponent({ name: `${id}Widget`, setup: () => () => h(StoreWidget, { icon, title: key, blade: id }) })),
     targetBlades: ["StoreDetails"],
     // not on the unsaved "New store" blade
