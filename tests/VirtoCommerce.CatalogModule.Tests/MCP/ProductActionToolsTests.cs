@@ -835,6 +835,118 @@ public class ProductActionToolsTests
         Assert.Empty(data.Writes);
     }
 
+    // A change another user approved does only what its requester may do too: the job deletes the product the requester may
+    // delete and refuses the other one with the requester's reason, as the requester's dry run gave it.
+    [Fact]
+    public async Task Job_ForAnotherRequester_DeletesOnlyWhatTheRequesterMayDelete()
+    {
+        // Arrange
+        var requester = McpTestUser.Create("deleter-of-x").WithPermissions(["catalog:access", "store:read", .. CatalogReadPermissions])
+            .WithScopedPermission("catalog:delete", CatalogScope, CatalogX);
+        var data = new CatalogToolsTestData { JobUser = ProductManager(), Requester = requester };
+
+        // Act
+        var context = await RunJobAsync(data, new ProductActionJobPayload
+        {
+            StoreId = StoreV, UserId = JobUserId, RequesterId = RequesterId, Action = ProductActions.Delete, Skus = ["X-100", "LEAK-Y-100"],
+        });
+
+        // Assert
+        Assert.Equal(["delete products X-100"], data.Writes);
+        var refused = Assert.Single(context.Result.GetProperty("refused").EnumerateArray());
+        Assert.Equal((2, "Your catalog:products:delete permission does not cover the catalog of SKU 'LEAK-Y-100'."),
+            (refused.GetProperty("row").GetInt32(), GetText(refused, "reason")));
+        Assert.Equal((1, 1), (Count(context.Result, "deleted_count"), Count(context.Result, "refused_count")));
+    }
+
+    // A product of a catalog the requester may not read is not found for the requester: the job leaves it as it is, and the
+    // reason names nothing of its catalog.
+    [Fact]
+    public async Task Job_ForAnotherRequester_TakesOffSaleOnlyWhatTheRequesterMayChange()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager(), Requester = BuilderOf(CatalogX) };
+
+        // Act
+        var context = await RunJobAsync(data, new ProductActionJobPayload
+        {
+            StoreId = StoreV, UserId = JobUserId, RequesterId = RequesterId, Action = ProductActions.TakeOffSale, Mode = ProductActions.Hidden,
+            Skus = ["X-100", "LEAK-Y-100"],
+        });
+
+        // Assert
+        Assert.Equal(["save products X-100"], data.Writes);
+        Assert.True(data.GetProduct(Drill).IsActive);
+        var refused = Assert.Single(context.Result.GetProperty("refused").EnumerateArray());
+        Assert.Equal("SKU 'LEAK-Y-100' is not among the products you may work on in store 'store-v'. search_products finds products by name.",
+            GetText(refused, "reason"));
+        Assert.DoesNotContain(Marker, context.Result.GetRawText().Replace("LEAK-Y-100", string.Empty));
+    }
+
+    // A SKU the requester finds in another catalog than the user who runs the change is refused: the job changes no product
+    // the requester did not name.
+    [Fact]
+    public async Task Job_ASkuTheRequesterFindsInAnotherCatalog_IsRefused()
+    {
+        // Arrange: X-100 is in X and in Y; the requester reads X, the user who runs the change Y
+        var data = new CatalogToolsTestData { JobUser = BuilderOf(CatalogY), Requester = BuilderOf(CatalogX) };
+        data.Products.Add(Product("LEAK-Y-p2", "X-100", ToolsY, catalogId: CatalogY));
+
+        // Act
+        var context = await RunJobAsync(data, new ProductActionJobPayload
+        {
+            StoreId = StoreV, UserId = JobUserId, RequesterId = RequesterId, Action = ProductActions.Delete, Skus = ["X-100"],
+        });
+
+        // Assert
+        Assert.Empty(data.Writes);
+        Assert.Equal("SKU 'X-100' names another product for the user who runs the change: name the product by its id.",
+            GetText(Assert.Single(context.Result.GetProperty("refused").EnumerateArray()), "reason"));
+    }
+
+    // The approved run of a change another user approved plans for its requester too: a call of products the requester may
+    // not delete is refused with the requester's reasons, and the job of the others carries the requester.
+    [Fact]
+    public async Task Tools_ApprovedForAnotherRequester_PlanForTheRequesterToo()
+    {
+        // Arrange
+        var requester = McpTestUser.Create("deleter-of-x").WithPermissions(["catalog:access", "store:read", .. CatalogReadPermissions])
+            .WithScopedPermission("catalog:delete", CatalogScope, CatalogX);
+        var data = new CatalogToolsTestData { Requester = requester };
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var refused = await CallApprovedChangeAsync(harness, ProductManager(), Delete, new { store_id = StoreV, skus = new[] { "LEAK-Y-100" }, expected_count = 1 },
+            RequesterId);
+        var queued = await CallApprovedChangeAsync(harness, ProductManager(), Delete, new { store_id = StoreV, skus = new[] { "X-100", "LEAK-Y-100" }, expected_count = 2 },
+            RequesterId);
+
+        // Assert
+        Assert.Equal("Nothing to change: 1 product refused. Row 1 (LEAK-Y-100): Your catalog:products:delete permission does not cover the catalog of SKU " +
+            "'LEAK-Y-100'.", refused.Error);
+        queued.EnsureSucceeded();
+        var payload = Assert.IsType<ProductActionJobPayload>(Assert.Single(data.Jobs.Jobs).Payload);
+        Assert.Equal((ApprovedChangeId, RequesterId), (payload.PendingChangeId, payload.RequesterId));
+        Assert.Empty(data.Writes);
+    }
+
+    // The job records its result before it reports progress, which the MCP module saves with the result recorded so far.
+    [Fact]
+    public async Task Job_RecordsTheResult_BeforeItReportsProgress()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        var products = Enumerable.Range(1, ProductActionJob.BatchSize + 1).Select(x => Product($"n-{x}", $"N-{x}", PrintersX, isActive: false)).ToList();
+        data.Products.AddRange(products);
+
+        // Act
+        var context = await RunJobAsync(data, ProductActions.PutOnSale, products.Select(x => x.Code).ToArray());
+
+        // Assert
+        Assert.Equal([ProductActionJob.BatchSize, ProductActionJob.BatchSize + 1],
+            context.ResultsAtReports.Select(x => x.ValueKind == JsonValueKind.Object ? Count(x, "changed_count") : 0));
+    }
+
     // A finding put_products_on_sale fixes names it, only when Catalog's part found it.
     [Fact]
     public async Task GetProduct_AProductThatIsNotActiveOrNotBuyable_NamesTheToolThatPutsItOnSale()

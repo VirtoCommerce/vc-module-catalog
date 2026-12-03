@@ -26,8 +26,9 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
 // Products added and updated by SKU, from rows of one format, for a store: always as a background job after approval, as
-// a call may hold thousands of rows. The dry run plans every row; the approved run plans them again as the approver and
-// queues the job, which saves them in batches and records what it did.
+// a call may hold thousands of rows. The dry run plans every row; the approved run plans them again as the approver, and
+// as the requester when another user approved the change, and queues the job, which saves them in batches and records
+// what it did.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 public class ProductSaveTools(
@@ -36,7 +37,8 @@ public class ProductSaveTools(
     IMcpJobDispatcher jobDispatcher,
     CatalogReach reach,
     ProductIndexingTexts indexingTexts,
-    ProductChangeExamples examples)
+    ProductChangeExamples examples,
+    JobUserPrincipals principals)
 {
     // The most rows a call takes: the dry run plans all of them before the call answers.
     public const int MaxRows = 5000;
@@ -77,6 +79,14 @@ public class ProductSaveTools(
         CheckArguments(expected_count, products, products_file);
 
         var rows = await planner.PlanAsync(user, view, products, isApprovedRun: !dryRun);
+        // A change another user approved saves only what its requester may save too.
+        var requesterId = context.GetPendingChangeRequesterId();
+        var requester = await principals.CreateRequesterAsync(requesterId, user.GetUserId());
+        if (requester != null)
+        {
+            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id), products, rows);
+        }
+
         if (!rows.Any(x => !x.IsRefused && x.HasChanges))
         {
             throw new McpException(GetNothingToChangeMessage(rows));
@@ -92,6 +102,7 @@ public class ProductSaveTools(
         payload.PendingChangeId = context.GetExecutedPendingChangeId();
         payload.StoreId = view.Store.Id;
         payload.UserId = user.GetUserId();
+        payload.RequesterId = requesterId;
         // The approved change keeps the rows; a call without a change carries them in the job itself.
         payload.Products = payload.PendingChangeId == null ? products : null;
 

@@ -19,12 +19,13 @@ using VirtoCommerce.Platform.Core.Jobs;
 namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 
 // The job of an approved delete_products, take_products_off_sale or put_products_on_sale. It reads the products the
-// approved change names, so they are kept once, and resolves them all as the approver. Then it works through them in
-// batches of 100: each batch is read again and planned on the data of that moment, then saved or deleted. A deletion
-// takes the named variations first, so a variation named with its product is counted once, and it names every variation
-// it deletes, so their prices, stock and search index documents go too. A batch that fails counts its products as failed
-// and the next one goes on: the same call sent again finishes the job. The result names every refused and failed product
-// by its place in the call.
+// approved change names, so they are kept once, and resolves them all as the approver, and as the requester when another
+// user approved the change, so it changes only what both may change. Then it works through them in batches of 100: each
+// batch is read again and planned on the data of that moment, then saved or deleted. A deletion takes the named
+// variations first, so a variation named with its product is counted once, and it names every variation it deletes, so
+// their prices, stock and search index documents go too. A batch that fails counts its products as failed and the next
+// one goes on: the same call sent again finishes the job. The result names every refused and failed product by its place
+// in the call.
 public class ProductActionJob(
     IMcpPendingChangeService pendingChangeService,
     JobUserPrincipals principals,
@@ -45,10 +46,16 @@ public class ProductActionJob(
         var skus = await GetSkusAsync(payload);
         var user = await principals.CreateAsync(payload.UserId)
             ?? throw new InvalidOperationException("The user the change runs as no longer exists or is locked out.");
+        var requester = await principals.CreateRequesterAsync(payload.RequesterId, payload.UserId);
         var view = await access.GetStoreViewAsync(user, payload.StoreId);
         var result = CreateResult(payload.Action, skus.Count);
 
         var rows = await planner.ResolveAsync(user, view, payload.Action, skus, isApprovedRun: true);
+        if (requester != null)
+        {
+            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, payload.StoreId), payload.Action, skus, rows);
+        }
+
         foreach (var row in rows.Where(x => x.IsRefused))
         {
             AddNote(result.Refused, row);
@@ -63,8 +70,9 @@ public class ProductActionJob(
             await RunBatchAsync(user, view, payload, batch, result);
             processed += batch.Length;
 
-            await context.Progress.Report(new JobProgressInfo { ProcessedCount = processed, TotalCount = skus.Count, Message = GetProgressMessage(result, processed) }, cancellationToken);
+            // The result first: a progress save writes the result recorded so far.
             await SetResultAsync(context, result, cancellationToken);
+            await context.Progress.Report(new JobProgressInfo { ProcessedCount = processed, TotalCount = skus.Count, Message = GetProgressMessage(result, processed) }, cancellationToken);
         }
 
         result.Storefront = await indexingTexts.GetIndexingSentenceAsync();

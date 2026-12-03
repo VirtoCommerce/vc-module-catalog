@@ -552,6 +552,38 @@ public class ProductSaveToolsTests
         Assert.Equal(("image-1", "Side view", path), (image.Id, image.AltText, image.RelativeUrl));
     }
 
+    // The job does what the plan shows: an image the product links already, which the plan matches by name, stays as it is
+    // wherever its file is, such as one linked in the back office; only a name the product does not link yet takes the file
+    // uploaded for the SKU. The images keep the row's order.
+    [Fact]
+    public async Task Job_AnImageLinkedFromAnotherPath_StaysAsItIs()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        data.Assets.Files[$"catalog/uploads/{StoreX}/X-100/new.jpg"] = [1, 2, 3];
+        data.GetProduct(LaserPrinter).Images =
+        [
+            new Image { Id = "image-1", Name = "side.jpg", Url = "https://cdn.example.com/catalog/X-100/side.jpg", RelativeUrl = "catalog/X-100/side.jpg", AltText = "Side view" },
+        ];
+        await using var harness = CreateHarness(data);
+        object[] added = [new { sku = "X-100", images = new[] { "side.jpg", "new.jpg" } }];
+        object[] renamed = [new { sku = "X-100", name = "Laser printer II", images = new[] { "side.jpg", "new.jpg" } }];
+
+        // Act
+        var dryRun = await SaveAsync(harness, ProductManager(), StoreX, added);
+        var job = await RunJobAsync(data, added);
+        await RunJobAsync(data, renamed);
+
+        // Assert
+        Assert.Equal(["images: side.jpg -> side.jpg, new.jpg"], GetChanges(dryRun.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal(0, Count(job.Result, "images_missing_count"));
+        var images = data.GetProduct(LaserPrinter).Images;
+        Assert.Equal(["side.jpg", "new.jpg"], images.Select(x => x.Name));
+        Assert.Equal(("image-1", "Side view", "catalog/X-100/side.jpg", 0), (images[0].Id, images[0].AltText, images[0].RelativeUrl, images[0].SortOrder));
+        Assert.Equal(($"catalog/uploads/{StoreX}/X-100/new.jpg", 1), (images[1].RelativeUrl, images[1].SortOrder));
+        Assert.Equal("Laser printer II", data.GetProduct(LaserPrinter).Name);
+    }
+
     [Fact]
     public async Task Job_AUserWhoIsGone_FailsTheJob()
     {
@@ -565,6 +597,83 @@ public class ProductSaveToolsTests
         // Assert
         Assert.Equal("The user the change runs as no longer exists or is locked out.", exception.Message);
         Assert.Empty(data.Writes);
+    }
+
+    // A change another user approved saves only what its requester may save too: the row of a product in a catalog the
+    // requester may not read is refused with the requester's reason, which names nothing of that catalog.
+    [Fact]
+    public async Task Job_ForAnotherRequester_SavesOnlyWhatTheRequesterMaySave()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager(), Requester = ProductManagerOf(CatalogX) };
+        object[] rows = [new { sku = "X-100", name = "Laser printer II" }, new { sku = "LEAK-Y-100", name = "Drill II" }];
+
+        // Act
+        var context = await RunJobAsync(data, Payload(rows, StoreV, RequesterId));
+
+        // Assert
+        Assert.Equal(("Laser printer II", "LEAK-Y Drill"), (data.GetProduct(LaserPrinter).Name, data.GetProduct(Drill).Name));
+        var refused = Assert.Single(context.Result.GetProperty("refused").EnumerateArray());
+        Assert.Equal((2, "SKU 'LEAK-Y-100' is new: a new product needs category, its path as get_catalog_structure shows it, or its id."),
+            (refused.GetProperty("row").GetInt32(), GetText(refused, "reason")));
+        Assert.DoesNotContain(Marker, context.Result.GetRawText().Replace("LEAK-Y-100", string.Empty));
+    }
+
+    // A SKU the requester finds in another catalog than the user who runs the change is refused: the job saves no product the
+    // requester did not name.
+    [Fact]
+    public async Task Job_ASkuTheRequesterFindsInAnotherCatalog_IsRefused()
+    {
+        // Arrange: X-100 is in X and in Y; the requester reads X, the user who runs the change Y
+        var data = new CatalogToolsTestData { JobUser = ProductManagerOf(CatalogY), Requester = ProductManagerOf(CatalogX) };
+        data.Products.Add(new CatalogProduct { Id = "y-dup", Code = "X-100", Name = "Duplicate", CatalogId = CatalogY, CategoryId = ToolsY, Properties = [] });
+
+        // Act
+        var context = await RunJobAsync(data, Payload([new { sku = "X-100", name = "Laser printer II" }], StoreV, RequesterId));
+
+        // Assert
+        Assert.Equal(("Laser printer", "Duplicate"), (data.GetProduct(LaserPrinter).Name, data.GetProduct("y-dup").Name));
+        Assert.Equal("SKU 'X-100' names another product for the user who runs the change: a row names one product.",
+            GetText(Assert.Single(context.Result.GetProperty("refused").EnumerateArray()), "reason"));
+    }
+
+    // The approved run of a change another user approved plans for its requester too: rows the requester may not save are
+    // refused with the requester's reasons, and the job of the others carries the requester.
+    [Fact]
+    public async Task SaveProducts_ApprovedForAnotherRequester_PlansForTheRequesterToo()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { Requester = ProductManagerOf(CatalogX) };
+        await using var harness = CreateHarness(data);
+        object[] rows = [new { sku = "X-100", name = "Laser printer II" }, new { sku = "LEAK-Y-100", name = "Drill II" }];
+
+        // Act
+        var refused = await CallApprovedChangeAsync(harness, ProductManager(), Tool, new { store_id = StoreV, expected_count = 1, products = rows[1..] }, RequesterId);
+        var queued = await CallApprovedChangeAsync(harness, ProductManager(), Tool, new { store_id = StoreV, expected_count = 2, products = rows }, RequesterId);
+
+        // Assert
+        Assert.Equal("Nothing to change: 1 row refused, the others change nothing. Row 1 (LEAK-Y-100): SKU 'LEAK-Y-100' is new: a new product needs " +
+            "category, its path as get_catalog_structure shows it, or its id.", refused.Error);
+        queued.EnsureSucceeded();
+        var payload = Assert.IsType<ProductSaveJobPayload>(Assert.Single(data.Jobs.Jobs).Payload);
+        Assert.Equal((ApprovedChangeId, RequesterId), (payload.PendingChangeId, payload.RequesterId));
+        Assert.Empty(data.Writes);
+    }
+
+    // The job records its result before it reports progress, which the MCP module saves with the result recorded so far.
+    [Fact]
+    public async Task Job_RecordsTheResult_BeforeItReportsProgress()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        var rows = Enumerable.Range(1, ProductSaveJob.BatchSize + 1).Select(x => (object)new { sku = $"N-{x}", name = $"Product {x}", category = "Printers" }).ToArray();
+
+        // Act
+        var context = await RunJobAsync(data, rows);
+
+        // Assert
+        Assert.Equal([ProductSaveJob.BatchSize, ProductSaveJob.BatchSize + 1],
+            context.ResultsAtReports.Select(x => x.ValueKind == JsonValueKind.Object ? Count(x, "created_count") : 0));
     }
 
     // Properties by name: converted to their type; a dictionary value by its alias, ignoring case.
@@ -598,6 +707,44 @@ public class ProductSaveToolsTests
         Assert.Equal("'Pink' is not a value of property 'color'. Its values: Black, White.", refused[1]);
         Assert.StartsWith("Property 'weight' is not one of this product's", refused[2]);
         Assert.Equal("Property 'color' takes one value; 2 were given.", refused[3]);
+    }
+
+    // A number is compared by its value: the database keeps 10.5 as 10.5000, so the same value sent again changes nothing.
+    [Fact]
+    public async Task SaveProducts_ANumberOfTheSameValue_ChangesNothing()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Properties.Add(CreateProperty("p-weight", "weight", PropertyValueType.Number));
+        data.PropertyValues.Add(new TestPropertyValue { ItemId = LaserPrinter, Name = "weight", Value = 10.5000m });
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var same = await SaveAsync(harness, ProductManager(), StoreX, [new { sku = "X-100", properties = new { weight = 10.5m } }]);
+        var changed = await SaveAsync(harness, ProductManager(), StoreX, [new { sku = "X-100", properties = new { weight = 11 } }]);
+
+        // Assert
+        Assert.Equal("Nothing to change: the products already have what the rows give.", same.Error);
+        Assert.Equal(["properties.weight: 10.5000 -> 11"], GetChanges(changed.EnsureSucceeded().Json.GetProperty("rows")[0]));
+    }
+
+    // A number a value cannot hold refuses its row only.
+    [Fact]
+    public async Task SaveProducts_ANumberOutsideTheRangeOfAValue_RefusesItsRowOnly()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Properties.Add(CreateProperty("p-weight", "weight", PropertyValueType.Number));
+        await using var harness = CreateHarness(data);
+        object[] rows = [new { sku = "X-100", properties = new { weight = 1e30 } }, new { sku = "X-200", name = "Old printer II" }];
+
+        // Act
+        var result = await SaveAsync(harness, ProductManager(), StoreX, rows);
+
+        // Assert
+        var json = result.EnsureSucceeded().Json;
+        Assert.Equal("'1E+30' is not a value of property 'weight', which takes a number.", GetRefusals(json)[1]);
+        Assert.Equal(1, json.GetProperty("update_count").GetInt32());
     }
 
     // The table shows what each row does: a new product created with its name, cut after 55 characters; an existing one
@@ -940,9 +1087,15 @@ public class ProductSaveToolsTests
             : harness.CallAsync(user, Tool, arguments, new McpToolCallOptions { AsApprovedChange = true }, TestContext.Current.CancellationToken);
     }
 
-    private static ProductSaveJobPayload Payload(object[] rows)
+    private static ProductSaveJobPayload Payload(object[] rows, string storeId = StoreX, string requesterId = null)
     {
-        return new ProductSaveJobPayload { StoreId = StoreX, UserId = JobUserId, Products = rows.Select(x => JsonSerializer.SerializeToElement(x)).ToList() };
+        return new ProductSaveJobPayload
+        {
+            StoreId = storeId,
+            UserId = JobUserId,
+            RequesterId = requesterId,
+            Products = rows.Select(x => JsonSerializer.SerializeToElement(x)).ToList(),
+        };
     }
 
     private static Task<TestJobContext> RunJobAsync(CatalogToolsTestData data, object[] rows)

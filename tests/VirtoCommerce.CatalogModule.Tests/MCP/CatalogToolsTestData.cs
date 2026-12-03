@@ -102,6 +102,11 @@ public class CatalogToolsTestData
 
     public System.Security.Claims.ClaimsPrincipal JobUser { get; set; }
 
+    // The requester of an approved change that the job user approved, signed in by id (RequesterId).
+    public const string RequesterId = "requester";
+
+    public System.Security.Claims.ClaimsPrincipal Requester { get; set; }
+
     // Products the search index has no document of.
     public HashSet<string> NotIndexed { get; } = new(StringComparer.OrdinalIgnoreCase);
 

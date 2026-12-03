@@ -455,9 +455,10 @@ public class CatalogStoreSetupFilters(
         return bounds.Select(FormatBound).ToList();
     }
 
+    // The bounds without trailing zeros, as FormatBound writes them: with an exponent below 0.0001 (5E-05).
     protected virtual IList<decimal> ParseBounds(IList<string> bounds)
     {
-        return bounds?.Select(x => decimal.Parse(FormatBound(decimal.Parse(x, NumberStyles.Float, CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture)).ToList();
+        return bounds?.Select(x => decimal.Parse(FormatBound(decimal.Parse(x, NumberStyles.Float, CultureInfo.InvariantCulture)), NumberStyles.Float, CultureInfo.InvariantCulture)).ToList();
     }
 
     private static bool IsProductProperty(Property property)

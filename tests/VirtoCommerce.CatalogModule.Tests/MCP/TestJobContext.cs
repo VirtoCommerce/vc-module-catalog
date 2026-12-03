@@ -14,6 +14,9 @@ public class TestJobContext : IJobExecutionContext, IJobProgress, IMcpJobResultC
 {
     public List<JobProgressInfo> Reports { get; } = [];
 
+    // The result recorded when each progress was reported: the MCP module saves it with the progress.
+    public List<JsonElement> ResultsAtReports { get; } = [];
+
     public JsonElement Result { get; private set; }
 
     public string JobId => "engine-1";
@@ -25,6 +28,7 @@ public class TestJobContext : IJobExecutionContext, IJobProgress, IMcpJobResultC
     public Task Report(JobProgressInfo progress, CancellationToken cancellationToken = default)
     {
         Reports.Add(progress);
+        ResultsAtReports.Add(Result);
         return Task.CompletedTask;
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,9 +21,10 @@ namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 
 // The job of an approved save_products. It reads the rows from the approved change, so they are kept once, and saves them
 // in batches of 100 in the call's order, a product before its variations. Each batch is planned on the data of that
-// moment, as the approver, then applied part by part. A batch that fails counts its rows as failed and the next one goes
-// on: the same call sent again finishes the job, as rows are matched by SKU. The result names every refused and failed
-// row and every image not found, by the rows of the call.
+// moment, as the approver, and as the requester when another user approved the change, so it saves only what both may
+// save; then it is applied part by part. A batch that fails counts its rows as failed and the next one goes on: the same
+// call sent again finishes the job, as rows are matched by SKU. The result names every refused and failed row and every
+// image not found, by the rows of the call.
 public class ProductSaveJob(
     IMcpPendingChangeService pendingChangeService,
     JobUserPrincipals principals,
@@ -47,7 +49,9 @@ public class ProductSaveJob(
         var products = await GetProductsAsync(payload);
         var user = await principals.CreateAsync(payload.UserId)
             ?? throw new InvalidOperationException("The user the change runs as no longer exists or is locked out.");
+        var requester = await principals.CreateRequesterAsync(payload.RequesterId, payload.UserId);
         var view = await access.GetStoreViewAsync(user, payload.StoreId);
+        var requesterView = requester == null ? null : await access.GetStoreViewAsync(requester, payload.StoreId);
         var result = AbstractTypeFactory<ProductSaveResult>.TryCreateInstance();
         result.RowCount = products.Count;
         var refusedSkus = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -57,11 +61,12 @@ public class ProductSaveJob(
         foreach (var batch in OrderParentsFirst(products).Chunk(BatchSize))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await SaveBatchAsync(user, view, batch, result, refusedSkus, changedIds);
+            await SaveBatchAsync(user, view, requester, requesterView, batch, result, refusedSkus, changedIds);
             processed += batch.Length;
 
-            await context.Progress.Report(new JobProgressInfo { ProcessedCount = processed, TotalCount = products.Count, Message = GetProgressMessage(result, processed) }, cancellationToken);
+            // The result first: a progress save writes the result recorded so far.
             await SetResultAsync(context, result, cancellationToken);
+            await context.Progress.Report(new JobProgressInfo { ProcessedCount = processed, TotalCount = products.Count, Message = GetProgressMessage(result, processed) }, cancellationToken);
         }
 
         result.Index = await GetIndexTextAsync(changedIds);
@@ -69,15 +74,23 @@ public class ProductSaveJob(
         await SetResultAsync(context, result, cancellationToken);
     }
 
-    protected virtual async Task SaveBatchAsync(System.Security.Claims.ClaimsPrincipal user, CatalogStoreView view, (int Number, JsonElement Row)[] batch,
-        ProductSaveResult result, IDictionary<string, int> refusedSkus, IList<string> changedIds)
+    // requester: the requester of a change another user approved, with the store as the requester sees it (requesterView);
+    // null otherwise.
+    protected virtual async Task SaveBatchAsync(ClaimsPrincipal user, CatalogStoreView view, ClaimsPrincipal requester, CatalogStoreView requesterView,
+        (int Number, JsonElement Row)[] batch, ProductSaveResult result, IDictionary<string, int> refusedSkus, IList<string> changedIds)
     {
         // The rows counted as refused: a batch that fails then counts only its other rows as failed.
         var recorded = new HashSet<int>();
 
         try
         {
-            var rows = await planner.PlanAsync(user, view, batch.Select(x => x.Row).ToList(), isApprovedRun: true, refusedSkus, batch.Select(x => x.Number).ToList());
+            var products = batch.Select(x => x.Row).ToList();
+            var numbers = batch.Select(x => x.Number).ToList();
+            var rows = await planner.PlanAsync(user, view, products, isApprovedRun: true, refusedSkus, numbers);
+            if (requester != null)
+            {
+                rows = await planner.RefuseForRequesterAsync(requester, requesterView, products, rows, refusedSkus, numbers);
+            }
 
             foreach (var row in rows.Where(x => x.IsRefused))
             {

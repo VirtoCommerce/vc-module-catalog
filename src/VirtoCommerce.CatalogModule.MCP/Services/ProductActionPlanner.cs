@@ -68,6 +68,36 @@ public class ProductActionPlanner(
         return rows;
     }
 
+    // The rows of an approved change that another user requested, as ResolveAsync resolved them for the user who runs it,
+    // the approver: the names are resolved for the requester too, in the requester's view of the store, so a product is
+    // changed only when both may work on it. A row refused for the requester, or whose name the requester resolves to
+    // another product, is the requester's row, refused with the requester's reasons as the requester's dry run gives them:
+    // they name nothing the requester may not see.
+    public virtual async Task<IList<ProductSetupRow>> RefuseForRequesterAsync(ClaimsPrincipal requester, CatalogStoreView requesterView, string action,
+        IList<string> names, IList<ProductSetupRow> rows)
+    {
+        var requesterRows = await ResolveAsync(requester, requesterView, action, names, isApprovedRun: false);
+
+        return rows.Select((row, i) => MergeRequesterRow(row, requesterRows[i])).ToList();
+    }
+
+    // The row both may work on: the user's, or the requester's when the requester's is refused or names another product.
+    protected virtual ProductSetupRow MergeRequesterRow(ProductSetupRow row, ProductSetupRow requesterRow)
+    {
+        if (!row.IsRefused && !requesterRow.IsRefused && !IsSameProduct(row, requesterRow))
+        {
+            requesterRow.Errors.Add($"SKU '{requesterRow.Sku}' names another product for the user who runs the change: name the product by its id.");
+        }
+
+        return requesterRow.IsRefused ? requesterRow : row;
+    }
+
+    // The same product, by its id.
+    protected virtual bool IsSameProduct(ProductSetupRow row, ProductSetupRow requesterRow)
+    {
+        return row.Product.Id.EqualsIgnoreCase(requesterRow.Product.Id);
+    }
+
     // The action's plan of the rows that are not refused, on their products as they are now: the flags it sets on them
     // (copies), the check of a product as it would be on sale, and the variations of the products that the call does not
     // name.

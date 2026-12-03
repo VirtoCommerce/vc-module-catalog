@@ -395,6 +395,26 @@ public partial class CatalogStoreSetupPartTests
         Assert.Equal(["The bounds of 'Weight' are in Kilogram (kg)."], plan.Warnings);
     }
 
+    // A bound below 0.0001, which a bound without trailing zeros writes with an exponent (5E-05), is read back: the state
+    // shows it, and a plan compares it.
+    [Fact]
+    public async Task ARangeBoundBelowATenThousandth_IsShownAndPlanned()
+    {
+        //Arrange
+        AddEuCatalog();
+        AddProperties();
+        await SaveFiltersAsync(CreateStore(), new RangeFilter { Key = "Length", Values = [new RangeFilterValue { Upper = "0.00005" }, new RangeFilterValue { Lower = "0.00005" }] });
+
+        //Act
+        var state = (CatalogStoreSetupSection)await CreatePart().GetStateAsync(CreateStore());
+        var plan = await PlanFiltersAsync(CreateStore(), new CatalogStoreSetupFilter { Type = "range", Property = "Length", Bounds = [0.00005m, 1] });
+
+        //Assert
+        Assert.Equal([0.00005m], Assert.Single(state.Filters).Bounds);
+        Assert.Empty(plan.Errors);
+        Assert.Equal("""[{"type":"range","property":"Length","bounds":[0.00005,1]}]""", ToJson(Assert.Single(plan.Changes).To));
+    }
+
     // A unit the back office set for the filter stays, and the warning names it; a unit the measure no longer has is
     // named by no warning.
     [Theory]

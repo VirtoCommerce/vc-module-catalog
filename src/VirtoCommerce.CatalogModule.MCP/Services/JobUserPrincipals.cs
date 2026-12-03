@@ -2,6 +2,8 @@ using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
+using ModelContextProtocol;
+using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Security;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
@@ -28,5 +30,19 @@ public class JobUserPrincipals(
         }
 
         return await claimsPrincipalFactory.CreateAsync(user);
+    }
+
+    // The requester of an approved change that another user, the approver, approved and runs: the change then does only
+    // what both may do. Null without a requester, or when the approver requested the change: the approver's access alone
+    // decides.
+    public virtual async Task<ClaimsPrincipal> CreateRequesterAsync(string requesterId, string approverId)
+    {
+        if (string.IsNullOrEmpty(requesterId) || requesterId.EqualsIgnoreCase(approverId))
+        {
+            return null;
+        }
+
+        return await CreateAsync(requesterId)
+            ?? throw new McpException("The user who requested the change no longer exists or is locked out.");
     }
 }

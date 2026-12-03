@@ -47,7 +47,8 @@ public class CatalogProductSection
     [Description("Manufacturer part number.")]
     public string ManufacturerPartNumber { get; set; }
 
-    [Description("Images uploaded for this SKU with upload_product_image, by file name, in order: the first is the main " +
-        "image. [] removes the product's images; left out, they stay as they are.")]
+    [Description("The product's images by file name, in order: the first is the main image. An image the product links " +
+        "already stays as it is; another is the file uploaded for this SKU with upload_product_image. [] removes the " +
+        "product's images; left out, they stay as they are.")]
     public IList<string> Images { get; set; }
 }

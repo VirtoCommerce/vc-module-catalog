@@ -26,7 +26,8 @@ namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
 // Products of a store deleted, taken off sale or put on sale, each named by its SKU: always as a background job after
 // approval, as a call may name thousands. The dry run resolves and plans every product; the approved run plans them again
-// as the approver and queues the job, which works through them in batches and records what it did.
+// as the approver, and as the requester when another user approved the change, and queues the job, which works through
+// them in batches and records what it did.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 public class ProductActionTools(
@@ -35,7 +36,8 @@ public class ProductActionTools(
     IMcpJobDispatcher jobDispatcher,
     CatalogReach reach,
     ProductIndexingTexts indexingTexts,
-    ProductChangeExamples examples)
+    ProductChangeExamples examples,
+    JobUserPrincipals principals)
 {
     public const string DeleteToolName = "delete_products";
     public const string TakeOffSaleToolName = "take_products_off_sale";
@@ -110,6 +112,14 @@ public class ProductActionTools(
         mode = CheckArguments(action, mode, skus, expectedCount);
 
         var rows = await planner.ResolveAsync(user, view, action, skus, isApprovedRun: !dryRun);
+        // A change another user approved does only what its requester may do too.
+        var requesterId = context.GetPendingChangeRequesterId();
+        var requester = await principals.CreateRequesterAsync(requesterId, user.GetUserId());
+        if (requester != null)
+        {
+            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id), action, skus, rows);
+        }
+
         var plan = await planner.PlanAsync(user, view, action, mode, rows, isApprovedRun: !dryRun);
 
         if (!rows.Any(x => !x.IsRefused && x.HasChanges))
@@ -127,6 +137,7 @@ public class ProductActionTools(
         payload.PendingChangeId = context.GetExecutedPendingChangeId();
         payload.StoreId = view.Store.Id;
         payload.UserId = user.GetUserId();
+        payload.RequesterId = requesterId;
         payload.Action = action;
         payload.Mode = mode;
         // The approved change keeps the names; a call without a change carries them in the job itself.

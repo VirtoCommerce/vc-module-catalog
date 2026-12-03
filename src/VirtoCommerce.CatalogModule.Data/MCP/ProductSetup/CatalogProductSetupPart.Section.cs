@@ -247,9 +247,32 @@ public partial class CatalogProductSetupPart
                 continue;
             }
 
-            var from = FormatValue(GetValue(property, language));
+            var from = GetValue(property, language);
             SetValues(property, values, language);
-            plan.AddChange($"properties.{property.Name}", from, FormatValue(GetValue(property, language)));
+            var to = GetValue(property, language);
+
+            if (!IsSameValue(from, to))
+            {
+                plan.AddChange($"properties.{property.Name}", FormatValue(from), FormatValue(to));
+            }
+        }
+    }
+
+    // Whether a property keeps its value: the values as a change records them, a number by its value, so the 10.5 a row
+    // sends equals the 10.5000 the database keeps.
+    protected virtual bool IsSameValue(object from, object to)
+    {
+        return Format(from) == Format(to);
+
+        // A number without the trailing zeros of its scale.
+        static string Format(object value)
+        {
+            return value switch
+            {
+                decimal number => number.ToString("G29", CultureInfo.InvariantCulture),
+                IEnumerable<object> list => string.Join(", ", list.Select(Format)),
+                _ => FormatValue(value),
+            };
         }
     }
 
@@ -297,7 +320,8 @@ public partial class CatalogProductSetupPart
         {
             PropertyValueType.ShortText or PropertyValueType.LongText or PropertyValueType.Html =>
                 element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ? GetText(element) : null,
-            PropertyValueType.Number => element.ValueKind == JsonValueKind.Number ? element.GetDecimal() :
+            // A number a decimal cannot hold, such as 1e30, is no value of the property.
+            PropertyValueType.Number => element.ValueKind == JsonValueKind.Number && element.TryGetDecimal(out var decimalValue) ? decimalValue :
                 element.ValueKind == JsonValueKind.String && decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? number : null,
             PropertyValueType.Integer => element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var integer) ? integer :
                 element.ValueKind == JsonValueKind.String && int.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
@@ -354,7 +378,8 @@ public partial class CatalogProductSetupPart
         property.Values = kept.Concat(values).ToList();
     }
 
-    // images: the uploaded files the row names, compared by name; the files are looked up when the row is saved.
+    // images: the images the row names, compared by name with the ones the product links; the files of the names it does
+    // not link yet are looked up when the row is saved.
     protected virtual void PlanImages(ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan)
     {
         if (section.Images == null)
@@ -383,35 +408,53 @@ public partial class CatalogProductSetupPart
         }
     }
 
-    // The uploaded files the row names, in order; an image linked already stays as it is. A file that was not uploaded is
-    // left out, and the row says so.
+    // The images the row names, in its order, as the plan compared them: an image the product links already under the name
+    // stays as it is, wherever its file is, such as one linked in the back office or uploaded through another store; a name
+    // the product does not link yet takes the file uploaded for the SKU. A file that was not uploaded is left out, and the
+    // row says so.
     protected virtual async Task LinkImagesAsync(ProductSetupContext context, ProductSetupRow row, IList<string> names)
     {
-        var current = row.Product.Images ?? [];
+        var current = (row.Product.Images ?? []).ToList();
         var images = new List<Image>();
 
         for (var i = 0; i < names.Count; i++)
         {
-            var path = imagePaths.GetAssetPath(context.Store.Id, row.Sku, names[i]);
-            if (await blobStorageProvider.GetBlobInfoAsync(path) == null)
+            var image = current.FirstOrDefault(x => x.Name.EqualsIgnoreCase(names[i])) ?? await GetUploadedImageAsync(context, row, names[i], current);
+            if (image == null)
             {
-                row.Warnings.Add($"Image '{names[i]}' was not uploaded for SKU '{row.Sku}': upload it with upload_product_image, then save the row again.");
                 continue;
             }
 
-            // A linked image is matched by the path the save stores: ItemService gives Url as an absolute address and keeps the
-            // path in RelativeUrl.
-            var image = current.FirstOrDefault(x => (string.IsNullOrEmpty(x.RelativeUrl) ? x.Url : x.RelativeUrl).EqualsIgnoreCase(path)) ??
-                AbstractTypeFactory<Image>.TryCreateInstance();
-            image.Url = path;
-            image.RelativeUrl = path;
-            image.Name = names[i];
-            image.Group = ImageGroup;
+            // By reference: an image without an id equals any other image without one (Entity.Equals).
+            current.RemoveAll(x => ReferenceEquals(x, image));
             image.SortOrder = i;
             images.Add(image);
         }
 
         row.Product.Images = images;
+    }
+
+    // The image of the file uploaded for the SKU under the name, or null when it was not uploaded, which the row says. An
+    // image the product links from that file already is kept, with its id and its texts.
+    protected virtual async Task<Image> GetUploadedImageAsync(ProductSetupContext context, ProductSetupRow row, string name, IList<Image> current)
+    {
+        var path = imagePaths.GetAssetPath(context.Store.Id, row.Sku, name);
+        if (await blobStorageProvider.GetBlobInfoAsync(path) == null)
+        {
+            row.Warnings.Add($"Image '{name}' was not uploaded for SKU '{row.Sku}': upload it with upload_product_image, then save the row again.");
+            return null;
+        }
+
+        // A linked image is matched by the path the save stores: ItemService gives Url as an absolute address and keeps the
+        // path in RelativeUrl.
+        var image = current.FirstOrDefault(x => (string.IsNullOrEmpty(x.RelativeUrl) ? x.Url : x.RelativeUrl).EqualsIgnoreCase(path)) ??
+            AbstractTypeFactory<Image>.TryCreateInstance();
+        image.Url = path;
+        image.RelativeUrl = path;
+        image.Name = name;
+        image.Group = ImageGroup;
+
+        return image;
     }
 
     protected virtual bool IsMoved(ProductSetupRow row)

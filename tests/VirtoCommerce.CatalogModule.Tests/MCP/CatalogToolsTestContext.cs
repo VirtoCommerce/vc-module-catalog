@@ -1,15 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MockQueryable;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -29,6 +34,7 @@ using VirtoCommerce.CatalogModule.Data.Validation;
 using VirtoCommerce.CatalogModule.MCP;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.CatalogModule.Web.Authorization;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.MCP.Testing;
@@ -158,6 +164,60 @@ public static class CatalogToolsTestContext
     public static Task<McpToolCallResult> CallAsync(McpToolHarness harness, ClaimsPrincipal user, string toolName, object arguments = null)
     {
         return harness.CallAsync(user, toolName, arguments, cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    // The id of the approved change CallApprovedChangeAsync runs.
+    public const string ApprovedChangeId = "change-1";
+
+    // A call of an approved change as the MCP module runs it: as the approver, with the change and its requester on the
+    // call's context, which the harness's approved call (AsApprovedChange) leaves out.
+    public static async Task<McpToolCallResult> CallApprovedChangeAsync(McpToolHarness harness, ClaimsPrincipal approver, string toolName, object arguments,
+        string requesterId)
+    {
+        var tool = harness.GetTool(toolName);
+        await using var scope = harness.Services.CreateAsyncScope();
+        var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        var httpContext = new DefaultHttpContext { User = approver, RequestServices = scope.ServiceProvider };
+        httpContext.SetMcpScope(harness.Scope);
+        accessor.HttpContext = httpContext;
+
+        await using var transport = new StreamServerTransport(Stream.Null, Stream.Null);
+        await using var server = McpServer.Create(transport, new McpServerOptions(), loggerFactory: null, serviceProvider: scope.ServiceProvider);
+        var parameters = new CallToolRequestParams
+        {
+            Name = toolName,
+            Arguments = System.Text.Json.JsonSerializer.SerializeToElement(arguments).EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone()),
+        };
+        var request = new JsonRpcRequest
+        {
+            Id = new RequestId(ApprovedChangeId),
+            Method = RequestMethods.ToolsCall,
+            Params = System.Text.Json.JsonSerializer.SerializeToNode(parameters, McpJsonUtilities.DefaultOptions),
+        };
+        var context = new RequestContext<CallToolRequestParams>(server, request, parameters) { Services = scope.ServiceProvider, User = approver, MatchedPrimitive = tool };
+        context.SetExecutedPendingChange(ApprovedChangeId, requesterId);
+
+        try
+        {
+            var result = await tool.InvokeAsync(context, TestContext.Current.CancellationToken);
+            var isError = result.IsError == true;
+
+            return new McpToolCallResult
+            {
+                ToolName = toolName,
+                Outcome = isError ? McpToolCallOutcome.Failed : McpToolCallOutcome.Succeeded,
+                Result = result,
+                Error = isError ? string.Join(Environment.NewLine, result.Content.OfType<TextContentBlock>().Select(x => x.Text)) : null,
+            };
+        }
+        catch (McpException ex)
+        {
+            return new McpToolCallResult { ToolName = toolName, Outcome = McpToolCallOutcome.Failed, Error = ex.Message };
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
     }
 
     // Catalog's product setup as Module.Initialize registers it, over the test data.
