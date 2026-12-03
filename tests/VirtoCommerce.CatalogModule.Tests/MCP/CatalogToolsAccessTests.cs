@@ -138,6 +138,32 @@ public class CatalogToolsAccessTests
         AssertNoLeak(result);
     }
 
+    // A product linked into a virtual catalog's root has no category there: every answer shows the path get_product shows,
+    // the one in the product's own catalog.
+    [Fact]
+    public async Task AProductLinkedAtAVirtualCatalogsRoot_HasTheSamePathInSearchProductsAndGetProduct()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Categories.Add(new Category { Id = "x-scanners", Code = "scanners", Name = "Scanners", CatalogId = CatalogX, IsActive = true });
+        data.Products.Add(new CatalogProduct
+        {
+            Id = "x-p3", Code = "X-300", Name = "Scanner", CatalogId = CatalogX, CategoryId = "x-scanners", IsActive = true, IsBuyable = true,
+            StartDate = Saved.AddDays(-30), ModifiedDate = Saved, Properties = [],
+        });
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = "x-p3", ListEntryType = nameof(CatalogProduct), CatalogId = CatalogV });
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var search = await CallAsync(harness, GlobalManager(), "search_products", new { store_id = StoreV, keyword = "Scanner" });
+        var product = await CallAsync(harness, GlobalManager(), "get_product", new { store_id = StoreV, sku = "X-300" });
+
+        // Assert
+        var row = Assert.Single(search.EnsureSucceeded().Json.GetProperty("products").GetProperty("items").EnumerateArray());
+        Assert.Equal("Scanners", row.GetProperty("category").GetString());
+        Assert.Equal("Scanners", product.EnsureSucceeded().Json.GetProperty("product").GetProperty("category").GetString());
+    }
+
     [Fact]
     public async Task FindProductsNotForSale_ManagerOfX_ChecksTheWindowOfX()
     {

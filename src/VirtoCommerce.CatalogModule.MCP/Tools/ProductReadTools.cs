@@ -42,6 +42,7 @@ public class ProductReadTools(
     StoreProducts storeProducts,
     ProductFindingRows findingRows,
     CatalogBackOfficeLinks links,
+    ProductCategoryPaths categoryPaths,
     IProductSetupService setupService,
     IProductSearchService productSearchService,
     IMcpPageSizeResolver pageSizeResolver,
@@ -243,7 +244,7 @@ public class ProductReadTools(
         {
             sku = product.Code,
             name = product.Name,
-            category = GetStorePath(view, product),
+            category = categoryPaths.GetPath(product, view.StoreCatalog.Id),
             can_be_bought = canBeBought,
             reason,
         };
@@ -257,7 +258,7 @@ public class ProductReadTools(
         {
             sku = product.Code,
             name = product.Name,
-            category = GetStorePath(view, product),
+            category = categoryPaths.GetPath(product, view.StoreCatalog.Id),
             reasons = rows.Where(x => x.BlocksSale).Select(x => new { x.Id, x.Title, x.Fix }).ToList(),
             warnings = rows.Where(x => !x.BlocksSale && x.Severity.EqualsIgnoreCase(McpFindingSeverities.Warning)).Select(x => x.Title).ToList() is { Count: > 0 } warnings ? warnings : null,
             not_shown = notShown.Count > 0 ? notShown : null,
@@ -369,17 +370,5 @@ public class ProductReadTools(
         return count == 0
             ? $"No products {where} from {skip + 1} on; the search index lists {totalCount:N0}."
             : $"Products {skip + 1:N0} to {skip + count:N0} of {totalCount:N0} {where}, most recently changed first.";
-    }
-
-    // The product's category path as the store's customers browse to it, or in its own catalog when the store does not
-    // reach it.
-    protected virtual string GetStorePath(CatalogStoreView view, CatalogProduct product)
-    {
-        var outline = (product.Outlines ?? []).FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(view.StoreCatalog.Id) == true)
-            ?? (product.Outlines ?? []).FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(product.CatalogId) == true);
-
-        return outline?.Items == null || outline.Items.Count < 3
-            ? null
-            : string.Join(CatalogTree.PathSeparator, outline.Items.Skip(1).Take(outline.Items.Count - 2).Select(x => x.Name));
     }
 }

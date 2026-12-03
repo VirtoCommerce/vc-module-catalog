@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using VirtoCommerce.AssetsModule.Core.Assets;
+using VirtoCommerce.CatalogModule.Core.Extensions;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Outlines;
@@ -36,6 +37,7 @@ public partial class CatalogProductSetupPart(
     ListEntryMover<CatalogProduct> productMover,
     IBlobStorageProvider blobStorageProvider,
     ProductImagePaths imagePaths,
+    ProductCategoryPaths categoryPaths,
     AbstractValidator<CatalogProduct> productValidator,
     AbstractValidator<IHasProperties> propertiesValidator)
     : IProductSetupState, IProductSetupCheck, IProductSetupSection
@@ -256,7 +258,8 @@ public partial class CatalogProductSetupPart(
         finding.Why = "The storefront lists and finds only the products of the store's catalog, its linked categories and its linked products.";
         finding.Evidence = context.StoreCatalog == null
             ? "The store has no catalog."
-            : $"No category of the product reaches the store's catalog '{context.StoreCatalog.Name}'; the product is in '{GetOwnPath(product) ?? product.Catalog?.Name}'.";
+            : $"No category of the product reaches the store's catalog '{context.StoreCatalog.Name}'; the product is in " +
+                $"'{categoryPaths.GetPathInCatalog(product, product.CatalogId) ?? product.Catalog?.Name}'.";
         finding.Fix = context.StoreCatalog?.IsVirtual == true
             ? "Link the product, or a category above it, into the store's virtual catalog."
             : "Move the product to a category of the store's catalog, or link it into the store's catalog.";
@@ -355,7 +358,7 @@ public partial class CatalogProductSetupPart(
         var section = AbstractTypeFactory<CatalogProductSection>.TryCreateInstance();
         section.Sku = product.Code;
         section.Name = product.Name;
-        section.Category = GetPath(GetStoreOutline(context, product)) ?? GetOwnPath(product);
+        section.Category = categoryPaths.GetPath(product, context.StoreCatalog?.Id);
         section.ParentSku = string.IsNullOrEmpty(product.MainProductId) ? null : product.MainProduct?.Code;
         section.Description = GetDescription(product, defaultLanguage, orWithoutLanguage: true);
         section.Descriptions = GetStoreLanguages(context)
@@ -429,30 +432,12 @@ public partial class CatalogProductSetupPart(
             .ToList();
     }
 
-    // The product's outline in the store's catalog, as customers browse to it.
+    // The product's outline in the store's catalog, as customers browse to it, as the platform finds one (OutlineExtensions).
     protected virtual Outline GetStoreOutline(ProductSetupContext context, CatalogProduct product)
     {
         var storeCatalogId = context.StoreCatalog?.Id;
 
-        return storeCatalogId == null ? null : (product.Outlines ?? []).FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(storeCatalogId) == true);
-    }
-
-    // The product's category path in its own catalog.
-    protected virtual string GetOwnPath(CatalogProduct product)
-    {
-        return GetPath((product.Outlines ?? []).FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(product.CatalogId) == true));
-    }
-
-    // "Printers > Laser": the categories between the outline's catalog and the product; null for a product at a catalog's
-    // root or without the outline.
-    protected virtual string GetPath(Outline outline)
-    {
-        if (outline?.Items == null || outline.Items.Count < 3)
-        {
-            return null;
-        }
-
-        return string.Join(" > ", outline.Items.Skip(1).Take(outline.Items.Count - 2).Select(x => x.Name));
+        return storeCatalogId != null && (product.Outlines ?? []).TryGetOutlineForCatalog(storeCatalogId, out var outline) ? outline : null;
     }
 
     protected virtual Category GetFirstInactiveCategory(Category category)

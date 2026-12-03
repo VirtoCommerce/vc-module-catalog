@@ -1038,6 +1038,20 @@ public class ProductSaveToolsTests
         Assert.Equal(LaserX, data.GetProduct(OldPrinter).CategoryId);
     }
 
+    // A moved product's category before the move is the path get_product shows: in the store's catalog, as the new one's.
+    [Fact]
+    public async Task SaveProducts_AMove_ShowsBothPathsInTheStoresCatalog()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+
+        // Act
+        var result = await SaveAsync(harness, ProductManager(), StoreV, [new { sku = "X-200", category = "Office > Printers > Laser" }]);
+
+        // Assert
+        Assert.Equal(["category: Office > Printers -> Office > Printers > Laser"], GetChanges(result.EnsureSucceeded().Json.GetProperty("rows")[0]));
+    }
+
     // An existing product keeps its parent: that changes in the back office.
     [Fact]
     public async Task SaveProducts_ANewParentOfAnExistingProduct_IsRefused()

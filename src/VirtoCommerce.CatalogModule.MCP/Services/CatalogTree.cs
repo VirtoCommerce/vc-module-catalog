@@ -8,6 +8,7 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.Platform.Core.Common;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
@@ -27,7 +28,7 @@ public class CatalogTree(
     // The most categories read under one category; a category with more is cut, and the answer says so.
     public const int MaxChildrenPerCategory = 500;
 
-    public const string PathSeparator = " > ";
+    public const string PathSeparator = ProductCategoryPaths.PathSeparator;
 
     // The categories directly under a node, or under the catalog's root without one, ordered by name. linksLeftOut: some
     // categories linked in belong to catalogs the user may not read.

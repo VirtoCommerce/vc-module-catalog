@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using VirtoCommerce.CatalogModule.Core.Extensions;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Outlines;
 using VirtoCommerce.StoreModule.Core.Model;
@@ -149,17 +150,25 @@ public class CatalogToolsTestData
         return outlines;
     }
 
-    // A product's outlines: each outline of its category, followed by the product; a product at its catalog's root has the
-    // catalog's.
+    // A product's outlines, as OutlineService builds them: each outline of its category, then of each category it is linked
+    // into, followed by the product; a product at its catalog's root, or linked into a catalog's root, has the catalog's.
     public IList<Outline> GetOutlines(CatalogProduct product)
     {
-        var outlines = product.CategoryId == null
-            ? [new Outline { Items = [CatalogItem(GetCatalog(product.CatalogId))] }]
-            : GetOutlines(GetCategory(product.CategoryId));
+        var outlines = new List<Outline>(GetCategoryOutlines(product.CatalogId, product.CategoryId));
+
+        foreach (var link in CategoryLinks.Where(x => x.ListEntryId == product.Id && x.ListEntryType == nameof(CatalogProduct)))
+        {
+            outlines.AddRange(GetCategoryOutlines(link.CatalogId, link.CategoryId));
+        }
 
         return outlines
-            .Select(x => new Outline { Items = x.Items.Append(new OutlineItem { Id = product.Id, Name = product.Name }).ToList() })
+            .Select(x => new Outline { Items = x.Items.Append(new OutlineItem { Id = product.Id, Name = product.Name, SeoObjectType = SeoExtensions.SeoProduct }).ToList() })
             .ToList();
+    }
+
+    private IList<Outline> GetCategoryOutlines(string catalogId, string categoryId)
+    {
+        return categoryId == null ? [new Outline { Items = [CatalogItem(GetCatalog(catalogId))] }] : GetOutlines(GetCategory(categoryId));
     }
 
     // The fields of a product's index document, as ProductDocumentBuilder writes them: a property's values under its name in
@@ -220,7 +229,7 @@ public class CatalogToolsTestData
 
         for (var current = category; current != null; current = current.ParentId == null ? null : GetCategory(current.ParentId))
         {
-            items.Insert(0, new OutlineItem { Id = current.Id, Name = current.Name });
+            items.Insert(0, new OutlineItem { Id = current.Id, Name = current.Name, SeoObjectType = SeoExtensions.SeoCategory });
         }
 
         items.Insert(0, CatalogItem(GetCatalog(category.CatalogId)));
@@ -230,7 +239,7 @@ public class CatalogToolsTestData
 
     private static OutlineItem CatalogItem(Catalog catalog)
     {
-        return new OutlineItem { Id = catalog.Id, Name = catalog.Name };
+        return new OutlineItem { Id = catalog.Id, Name = catalog.Name, SeoObjectType = SeoExtensions.SeoCatalog };
     }
 
     // "catalog/a/b", "catalog/a", "catalog": every parent of the item, in lower case, as the index keeps them.

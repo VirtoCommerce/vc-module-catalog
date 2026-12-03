@@ -105,8 +105,9 @@ public partial class CatalogProductSetupPart
         }
         else if (IsMoved(row))
         {
-            // The move itself happens on save, through the product mover; the product's copy keeps its category.
-            plan.AddChange("category", GetOwnPath(product), row.CategoryPath);
+            // The move itself happens on save, through the product mover; the product's copy keeps its category. Its path
+            // now is the one get_product shows, the store's path as the new one's.
+            plan.AddChange("category", categoryPaths.GetPath(product, context.StoreCatalog?.Id), row.CategoryPath);
         }
 
         PlanName(row, section, plan);

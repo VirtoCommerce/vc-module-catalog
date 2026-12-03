@@ -5,8 +5,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
-using VirtoCommerce.CatalogModule.Core.Outlines;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Models;
@@ -19,7 +19,7 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // table (McpChangePreview.Changes: the SKU, the name now and what happens), which the Agent approvals screen draws. Data
 // is shortened as McpShortening does: names cut, long lists of categories named in part, 20 examples of a long change.
 // The rows are the ones the requester's plan found in the catalogs they may read, so nothing else is named.
-public class ProductChangeExamples(IItemService itemService)
+public class ProductChangeExamples(IItemService itemService, ProductCategoryPaths categoryPaths)
 {
     // The category of a product at a catalog's root.
     public const string NoCategory = "no category";
@@ -109,15 +109,10 @@ public class ProductChangeExamples(IItemService itemService)
         {
             return rowsById.TryGetValue(row.Product.MainProductId, out var parentRow) && parentRow != row
                 ? GetPath(view, parentRow, rowsById, parents)
-                : parents.TryGetValue(row.Product.MainProductId, out var parent) ? GetStorePath(view, parent) : null;
+                : parents.TryGetValue(row.Product.MainProductId, out var parent) ? categoryPaths.GetPath(parent, view.StoreCatalog?.Id) : null;
         }
 
-        return GetStorePath(view, row.Product);
-    }
-
-    protected virtual string GetStorePath(CatalogStoreView view, CatalogProduct product)
-    {
-        return GetPath(GetOutline(product, view.StoreCatalog?.Id)) ?? GetPath(GetOutline(product, product.CatalogId));
+        return categoryPaths.GetPath(row.Product, view.StoreCatalog?.Id);
     }
 
     // The parents of the new variations whose parent is not a row here, with their outlines.
@@ -132,18 +127,5 @@ public class ProductChangeExamples(IItemService itemService)
         return ids.Count == 0
             ? new Dictionary<string, CatalogProduct>(StringComparer.OrdinalIgnoreCase)
             : (await itemService.GetAsync(ids, ParentResponseGroup)).ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
-    }
-
-    protected static Outline GetOutline(CatalogProduct product, string catalogId)
-    {
-        return catalogId == null ? null : (product.Outlines ?? []).FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(catalogId) == true);
-    }
-
-    // "Printers > Laser": the categories between the outline's catalog and the product; null at a catalog's root.
-    protected static string GetPath(Outline outline)
-    {
-        return outline?.Items == null || outline.Items.Count < 3
-            ? null
-            : string.Join(CatalogTree.PathSeparator, outline.Items.Skip(1).Take(outline.Items.Count - 2).Select(x => x.Name));
     }
 }
