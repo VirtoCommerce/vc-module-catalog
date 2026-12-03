@@ -2192,25 +2192,25 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@vc-shell/api-client-generator@npm:2.15.0":
-  version: 2.15.0
-  resolution: "@vc-shell/api-client-generator@npm:2.15.0"
+"@vc-shell/api-client-generator@npm:2.17.0":
+  version: 2.17.0
+  resolution: "@vc-shell/api-client-generator@npm:2.17.0"
   dependencies:
     chalk: "npm:^2.4.2"
-    cross-spawn: "npm:^7.0.3"
+    cross-spawn: "npm:^7.1.2"
     mri: "npm:^1.2.0"
     nswag: "npm:^14.6.3"
     vite: "npm:^6.4.6"
     vite-plugin-dts: "npm:^4.5.4"
   bin:
     api-client-generator: dist/api-client-generator.js
-  checksum: 10/df04d24b68d2837a3691f2ee8f69999360056f4ae608dfb760a99192fc6e284d36ea4fbbb44ac34bd7ce23e349efc40fe890d18d7560617c75e3bed97d6ee956
+  checksum: 10/906848f243782bbc7c6fe4e0e0d49cbdb89f8e97a78ff48fa6457f34f7778e7ec259ade335dbeb6e45c73331d41937736f21a0a737a597f037096ecde2842bf5
   languageName: node
   linkType: hard
 
-"@vc-shell/config-generator@npm:2.15.0":
-  version: 2.15.0
-  resolution: "@vc-shell/config-generator@npm:2.15.0"
+"@vc-shell/config-generator@npm:2.17.0":
+  version: 2.17.0
+  resolution: "@vc-shell/config-generator@npm:2.17.0"
   dependencies:
     "@babel/parser": "npm:^7.27.0"
     "@vitejs/plugin-vue": "npm:^5.2.3"
@@ -2220,13 +2220,13 @@ __metadata:
     vite-plugin-circular-dependency: "npm:^0.5.0"
     vite-plugin-mkcert: "npm:^1.17.1"
     vue: "npm:^3.5.42"
-  checksum: 10/21d5441dc5fc9f4465b7d8936bd11ea5c0331802c8e864772001f7be35596c2faf072cced872cdedbd7769a01fa7b0223762e7f0461c5a315e80f347ba7f90ed
+  checksum: 10/e1e20682f30f53769e465296e5dcf3542cf4a312dc01552a7a1a17809a92f4462c16bb6aa290bdcccd043b6d79f2453f135515e54145ed76d7a1e9827d3a1e41
   languageName: node
   linkType: hard
 
-"@vc-shell/framework@npm:2.15.0":
-  version: 2.15.0
-  resolution: "@vc-shell/framework@npm:2.15.0"
+"@vc-shell/framework@npm:2.17.0":
+  version: 2.17.0
+  resolution: "@vc-shell/framework@npm:2.17.0"
   dependencies:
     "@floating-ui/dom": "npm:^1.7.4"
     "@floating-ui/vue": "npm:^1.0.6"
@@ -2292,36 +2292,36 @@ __metadata:
       optional: false
   bin:
     vc-check-locales: dist/scripts/check-locales.cjs
-  checksum: 10/2b00890489ed63cfa1d0e34e767db0ce10c139ee2c6023d38a4e8d608fd6c1016bd8123a6df8438242e45c36df3af0e40240357ddda1e8043a24bbfc51171072
+  checksum: 10/e7e264408101f29dd643d4a4175bebd9b209231fc408c7e5ed4adaab59734f1da0986633d25da318f9adefea6c0d1ca61daadfad7eae347d5d78928142b54803
   languageName: node
   linkType: hard
 
-"@vc-shell/mf-config@npm:2.15.0":
-  version: 2.15.0
-  resolution: "@vc-shell/mf-config@npm:2.15.0"
-  checksum: 10/ef7f72d9ecf37a6aec46e81dd4583e86a786a0b7b0111ddc29bbed0983bc6a6cbd0ecfc219c6911dc5291786636a1194cbaf5b17fc1446f0453f28722c432811
+"@vc-shell/mf-config@npm:2.17.0":
+  version: 2.17.0
+  resolution: "@vc-shell/mf-config@npm:2.17.0"
+  checksum: 10/3ac6b964e3821fead3569cfc7c57e51a42a61a79c7ef500293167180503e43a24d2ebe122dd748b0f2a408df51e21b5a649ee09847cffafbda0a262f706fc496
   languageName: node
   linkType: hard
 
-"@vc-shell/mf-module@npm:2.15.0":
-  version: 2.15.0
-  resolution: "@vc-shell/mf-module@npm:2.15.0"
+"@vc-shell/mf-module@npm:2.17.0":
+  version: 2.17.0
+  resolution: "@vc-shell/mf-module@npm:2.17.0"
   dependencies:
     "@module-federation/vite": "npm:^1.23.11"
-    "@vc-shell/mf-config": "npm:2.15.0"
+    "@vc-shell/mf-config": "npm:2.17.0"
     tailwindcss: "npm:^3.4.0"
   peerDependencies:
-    "@vc-shell/config-generator": ^2.15.0
+    "@vc-shell/config-generator": ^2.17.0
     "@vitejs/plugin-vue": ^5.0.0
     vite: ^5.0.0 || ^6.0.0
-  checksum: 10/7bb070ec08ca2dd7dc4fb125e08866a6506d24e91bbe6a8fb34d2bef9a6fb6426b92c48f07f47ed929a8f5237ace052bf5eafa8cedd3ed333e18420cfbed6199
+  checksum: 10/1ed5e3616a7bd033763c3adc5a5f7f18d636c995346d3706a1dd33527a689f162380c0026358f9497efd58fe95c9dd9dfe11dfe2edbca9b325aa51954a07d4e3
   languageName: node
   linkType: hard
 
-"@vc-shell/ts-config@npm:2.15.0":
-  version: 2.15.0
-  resolution: "@vc-shell/ts-config@npm:2.15.0"
-  checksum: 10/35335fcdfe823ab431a37c6da12d290eb1419854815dd71fd023f64f4addecb111574b9395be346755bf45d90a063b4f77251ea24daae7f01e7e307020c43fa8
+"@vc-shell/ts-config@npm:2.17.0":
+  version: 2.17.0
+  resolution: "@vc-shell/ts-config@npm:2.17.0"
+  checksum: 10/cb84b25ec924706484c664607b7b9601b0c84187f39e9393527d0a1ba09239cc87a1e8929c1118ee77d32ddb69db5d84fc5c228963190220c62da8c23946c144
   languageName: node
   linkType: hard
 
@@ -3161,11 +3161,11 @@ __metadata:
   resolution: "catalog-admin@workspace:."
   dependencies:
     "@types/node": "npm:^20.10.5"
-    "@vc-shell/api-client-generator": "npm:2.15.0"
-    "@vc-shell/config-generator": "npm:2.15.0"
-    "@vc-shell/framework": "npm:2.15.0"
-    "@vc-shell/mf-module": "npm:2.15.0"
-    "@vc-shell/ts-config": "npm:2.15.0"
+    "@vc-shell/api-client-generator": "npm:2.17.0"
+    "@vc-shell/config-generator": "npm:2.17.0"
+    "@vc-shell/framework": "npm:2.17.0"
+    "@vc-shell/mf-module": "npm:2.17.0"
+    "@vc-shell/ts-config": "npm:2.17.0"
     "@vitejs/plugin-vue": "npm:^5.2.4"
     cross-env: "npm:^7.0.3"
     sass: "npm:^1.87.0"
@@ -3388,7 +3388,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cross-spawn@npm:^7.0.1, cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.6":
+"cross-spawn@npm:^7.0.1, cross-spawn@npm:^7.0.6":
   version: 7.0.6
   resolution: "cross-spawn@npm:7.0.6"
   dependencies:
@@ -3396,6 +3396,17 @@ __metadata:
     shebang-command: "npm:^2.0.0"
     which: "npm:^2.0.1"
   checksum: 10/0d52657d7ae36eb130999dffff1168ec348687b48dd38e2ff59992ed916c88d328cf1d07ff4a4a10bc78de5e1c23f04b306d569e42f7a2293915c081e4dfee86
+  languageName: node
+  linkType: hard
+
+"cross-spawn@npm:^7.1.2":
+  version: 7.1.2
+  resolution: "cross-spawn@npm:7.1.2"
+  dependencies:
+    path-key: "npm:^3.1.0"
+    shebang-command: "npm:^2.0.0"
+    which: "npm:^2.0.1"
+  checksum: 10/04a29c96a6d2323485bc227bce1449be989bc574d53574f6edf49996b06d701c89aee8ddff58190aea30c127368e70cad11a0f1ee24f71a9debe243a354c0341
   languageName: node
   linkType: hard
 

@@ -72,12 +72,12 @@
               :title="$t('CATALOG.MEASURES.DEFAULT')"
             >
               <template #body="{ data }">
-                <div
+                <VcStatus
                   v-if="data.isDefault"
-                  class="tw-inline-flex"
+                  variant="success"
                 >
-                  <VcStatus variant="success">{{ $t("CATALOG.MEASURES.DEFAULT") }}</VcStatus>
-                </div>
+                  {{ $t("CATALOG.MEASURES.DEFAULT") }}
+                </VcStatus>
               </template>
             </VcColumn>
           </VcDataTable>
@@ -210,9 +210,8 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     async clickHandler() {
       if (!(await showConfirmation(t("CATALOG.MEASURES.DELETE_CONFIRM", { count: 1 })))) return;
       await api.measures.deleteMeasures([item.value.id!]);
-      form.setBaseline();
       callParent("reload");
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

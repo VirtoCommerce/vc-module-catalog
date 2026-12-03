@@ -1,7 +1,7 @@
 import * as blades from "./pages";
 import * as locales from "./locales";
 import { defineAppModule, registerExternalWidget, useExtensionPoint } from "@vc-shell/framework";
-import { defineComponent, h, markRaw, type App } from "vue";
+import { markRaw, type App } from "vue";
 import StoreWidget from "./components/StoreWidget.vue";
 import ExportFilterField from "./components/ExportFilterField.vue";
 import { registerProductSearch } from "./search";
@@ -16,7 +16,8 @@ for (const [id, icon, key] of [
   registerExternalWidget({
     id,
     title: key,
-    component: markRaw(defineComponent({ name: `${id}Widget`, setup: () => () => h(StoreWidget, { icon, title: key, blade: id }) })),
+    component: markRaw(StoreWidget),
+    props: { icon, title: key, blade: id },
     targetBlades: ["StoreDetails"],
     // not on the unsaved "New store" blade
     isVisible: (blade) => !!blade?.param,

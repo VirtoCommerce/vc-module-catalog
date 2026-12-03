@@ -108,7 +108,6 @@
  *   useExtensionPoint("catalog-items-toolbar").add({
  *     id: "my-command",
  *     priority: 10,                          // order among the added commands
- *     component: markRaw({ render: () => null }), // required by the framework type, not rendered
  *     meta: {
  *       title: "MYMODULE.COMMAND",           // i18n key or text
  *       icon: "lucide-download",
@@ -142,8 +141,8 @@ import {
   useLatestRequest,
   usePermissions,
   usePopup,
-  type GlobalFilterConfig,
   type IBladeToolbar,
+  type SearchBarField,
 } from "@vc-shell/framework";
 import { VcBlade, VcBreadcrumbs, VcColumn, VcDataTable, VcIcon, VcStatus } from "@vc-shell/framework/ui";
 import { computed, inject, markRaw, ref, watch, type Component } from "vue";
@@ -271,8 +270,8 @@ if (global.value)
     .then((r) => (catalogOptions.value = (r.results ?? []).map((c) => ({ value: c.id!, label: c.name ?? c.id! }))));
 
 // Visibility and prices are search-phrase terms (is:visible / is:hidden, is:priced / is:unpriced), which the
-// indexed search applies. The search bar takes toggle fields, which vc-shell 2.13 does not yet type in GlobalFilterConfig.
-const globalFilters = computed(
+// indexed search applies.
+const globalFilters = computed<SearchBarField[]>(
   () =>
     [
       ...(global.value
@@ -299,7 +298,7 @@ const globalFilters = computed(
         },
       },
       { id: "searchInVariations", label: t("CATALOG.BROWSE.FILTERS.VARIATIONS"), filter: { toggle: true } },
-    ] as unknown as GlobalFilterConfig[],
+    ],
 );
 
 function onFilter(event: { filters: Record<string, unknown> }) {

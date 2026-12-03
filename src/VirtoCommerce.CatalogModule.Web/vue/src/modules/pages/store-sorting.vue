@@ -179,8 +179,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     clickHandler() {
       if (canEditExpression.value) item.value.sortExpression = expression.value;
       options.value?.onApply({ ...item.value });
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

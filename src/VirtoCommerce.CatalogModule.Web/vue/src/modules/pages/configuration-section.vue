@@ -163,12 +163,12 @@
                 :title="$t('CATALOG.MEASURES.DEFAULT')"
               >
                 <template #body="{ data }">
-                  <div
+                  <VcStatus
                     v-if="data.isDefault"
-                    class="tw-inline-flex"
+                    variant="success"
                   >
-                    <VcStatus variant="success">{{ $t("CATALOG.MEASURES.DEFAULT") }}</VcStatus>
-                  </div>
+                    {{ $t("CATALOG.MEASURES.DEFAULT") }}
+                  </VcStatus>
                 </template>
               </VcColumn>
             </VcDataTable>
@@ -319,8 +319,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
       // only Product and predefined-text sections have options
       if (!showOptions.value) section.options = [];
       options.value?.onApply(section);
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

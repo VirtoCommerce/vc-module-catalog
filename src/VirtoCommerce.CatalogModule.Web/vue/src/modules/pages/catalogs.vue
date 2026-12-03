@@ -32,11 +32,9 @@
         mobile-role="status"
       >
         <template #body="{ data }">
-          <div class="tw-inline-flex">
-            <VcStatus :variant="data.isVirtual ? 'info' : 'success'">
-              {{ $t(data.isVirtual ? "CATALOG.CATALOGS.VIRTUAL" : "CATALOG.CATALOGS.REAL") }}
-            </VcStatus>
-          </div>
+          <VcStatus :variant="data.isVirtual ? 'info' : 'success'">
+            {{ $t(data.isVirtual ? "CATALOG.CATALOGS.VIRTUAL" : "CATALOG.CATALOGS.REAL") }}
+          </VcStatus>
         </template>
       </VcColumn>
       <VcColumn
