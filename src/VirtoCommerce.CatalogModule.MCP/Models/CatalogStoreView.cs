@@ -23,6 +23,10 @@ public class CatalogStoreView
     // The store sells products of catalogs the user may not read.
     public bool HasOtherCatalogs => OtherCatalogIds.Count > 0;
 
+    // The ids of the store's catalog and of ReadableCatalogs whose categories the user may read, as the catalog tree checks a
+    // category: a product's category path is shown only in one of them (ProductCategoryPaths).
+    public IList<string> CategoryReadableCatalogIds { get; set; } = [];
+
     // Index figures over the readable catalogs are exact: no product of a readable catalog is also linked into a catalog
     // the user may not read, which the index queries would leave out.
     public bool IndexFiguresExact { get; set; } = true;

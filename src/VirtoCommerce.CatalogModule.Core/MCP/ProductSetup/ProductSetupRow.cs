@@ -27,6 +27,10 @@ public class ProductSetupRow
     // That category's path as the store's customers browse it, for answers.
     public string CategoryPath { get; set; }
 
+    // An existing product's category path before the row, as the tools show it to the user (get_product's path, in a
+    // catalog whose categories the user may read), for answers; null for a new product, or when the user may read no path.
+    public string CurrentCategoryPath { get; set; }
+
     // The row's sections by part name, each of its part's SectionType; Catalog's fields are the "product" section.
     public IDictionary<string, object> Sections { get; set; } = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 

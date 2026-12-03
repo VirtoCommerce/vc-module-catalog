@@ -370,8 +370,8 @@ public class ProductActionToolsTests
         var notFound = "SKU 'LEAK-Y-100' is not among the products you may work on in store 'store-v'. search_products finds products by name.";
         Assert.Contains($"Row 2 (LEAK-Y-100): {notFound}", warnings);
         Assert.Contains($"Row 3 ({Drill}): {notFound.Replace("LEAK-Y-100", Drill)}", warnings);
-        // The summary counts and the table name only the product found.
-        Assert.Equal("Hides 1 product: the storefront does not list them. By category: Office > Printers > Laser 1. Refused: 2 products.", GetText(json, "summary"));
+        // The summary counts and the table name only the product found, by its path in X: B may not read V's categories.
+        Assert.Equal("Hides 1 product: the storefront does not list them. By category: Printers > Laser 1. Refused: 2 products.", GetText(json, "summary"));
         Assert.Equal(["X-100: Laser printer -> hidden"], GetChanges(json));
         Assert.Equal("The products are sold by Store V, Store X.", GetText(json, "sold_by"));
         Assert.DoesNotContain(Marker, json.GetRawText().Replace("LEAK-Y-100", string.Empty).Replace(Drill, string.Empty));

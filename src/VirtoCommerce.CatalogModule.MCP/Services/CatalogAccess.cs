@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
@@ -83,8 +84,29 @@ public class CatalogAccess(
         // products such a catalog links makes the figures fall short.
         view.IndexFiguresExact = !view.OtherCatalogIds.Any(other =>
             storeCatalogs.LinkedFrom.TryGetValue(other, out var linking) && linking.Any(readableIds.ContainsIgnoreCase));
+        view.CategoryReadableCatalogIds = await GetCategoryReadableCatalogIdsAsync(user, view.ReadableCatalogs.Prepend(view.StoreCatalog).Select(x => x.Id).ToList());
 
         return view;
+    }
+
+    // The catalogs among catalogIds whose categories the user may read, each checked as the catalog tree checks a category:
+    // catalog:categories:read on its catalog, through the catalog handler.
+    public virtual async Task<IList<string>> GetCategoryReadableCatalogIdsAsync(ClaimsPrincipal user, IList<string> catalogIds)
+    {
+        var result = new List<string>();
+
+        foreach (var catalogId in catalogIds.Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var category = AbstractTypeFactory<Category>.TryCreateInstance();
+            category.CatalogId = catalogId;
+
+            if (await IsAllowedAsync(user, category, CatalogPermissions.CategoriesRead))
+            {
+                result.Add(catalogId);
+            }
+        }
+
+        return result;
     }
 
     // The catalogs among catalogIds whose products the user may read: the handler's narrowing of a catalog search, with

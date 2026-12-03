@@ -1052,6 +1052,28 @@ public class ProductSaveToolsTests
         Assert.Equal(["category: Office > Printers -> Office > Printers > Laser"], GetChanges(result.EnsureSucceeded().Json.GetProperty("rows")[0]));
     }
 
+    // One rule with the catalog tree: a user who may not read V's categories sees no name of them in the preview. The paths
+    // in V go through V's own Office, so the counts and a moved product's path before the move are the ones in X; X's Laser,
+    // linked into V's root here, is the move's target.
+    [Fact]
+    public async Task SaveProducts_TheStoresVirtualCatalogTheUserMayNotRead_IsNamedInNoPathOfThePreview()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = LaserX, ListEntryType = nameof(Category), CatalogId = CatalogV });
+        await using var harness = CreateHarness(data);
+        object[] rows = [new { sku = "X-100", name = "Laser printer II" }, new { sku = "X-200", category = "Laser" }];
+
+        // Act
+        var result = await SaveAsync(harness, ProductManagerOf(CatalogX), StoreV, rows);
+
+        // Assert
+        var json = result.EnsureSucceeded().Json;
+        Assert.Equal("Updates 2 products. By category: Laser 1, Printers > Laser 1.", GetText(json, "summary"));
+        Assert.Equal(["category: Printers -> Laser"], GetChanges(json.GetProperty("rows")[1]));
+        Assert.DoesNotContain("Office >", json.GetRawText());
+    }
+
     // An existing product keeps its parent: that changes in the back office.
     [Fact]
     public async Task SaveProducts_ANewParentOfAnExistingProduct_IsRefused()

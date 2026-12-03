@@ -119,6 +119,7 @@ public class CatalogToolsAccessTests
         Assert.Equal(unknown.Error, ofY.Error.Replace("LEAK-Y-100", "NOPE-1"));
     }
 
+    // B may not read V's categories: the product's path is the one in X, as the catalog tree hides V's Office from B.
     [Fact]
     public async Task GetProduct_ManagerOfX_GetsAProductOfXInTheVirtualStore()
     {
@@ -132,10 +133,34 @@ public class CatalogToolsAccessTests
         var json = result.EnsureSucceeded().Json;
         var product = json.GetProperty("product");
         Assert.Equal("X-100", product.GetProperty("sku").GetString());
-        Assert.Equal("Office > Printers > Laser", product.GetProperty("category").GetString());
+        Assert.Equal("Printers > Laser", product.GetProperty("category").GetString());
         Assert.True(json.GetProperty("can_be_bought").GetBoolean());
         Assert.True(json.GetProperty("in_search_index").GetBoolean());
         AssertNoLeak(result);
+    }
+
+    // One rule with the catalog tree: a product's path in V shows V's own category Office, which B may not read, so B gets the
+    // path in X; with catalog:categories:read on V too, the path in V.
+    [Fact]
+    public async Task ManagerOfX_SeesNoCategoryNameOfTheVirtualCatalogInProductPaths()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        var readerOfV = McpTestUser.Create("manager-of-x-reading-v").WithPermissions("catalog:access", "store:read")
+            .WithScopedPermission("catalog:read", CatalogScope, CatalogX)
+            .WithScopedPermission("catalog:products:read", CatalogScope, CatalogX)
+            .WithScopedPermission("catalog:categories:read", CatalogScope, CatalogX, CatalogV);
+
+        // Act
+        var search = await CallAsync(harness, ManagerOf(CatalogX), "search_products", new { store_id = StoreV });
+        var product = await CallAsync(harness, ManagerOf(CatalogX), "get_product", new { store_id = StoreV, sku = "X-100" });
+        var withV = await CallAsync(harness, readerOfV, "search_products", new { store_id = StoreV });
+
+        // Assert
+        Assert.Equal([("X-100", "Printers > Laser"), ("X-200", "Printers")], GetPaths(search.EnsureSucceeded().Json));
+        Assert.Equal("Printers > Laser", product.EnsureSucceeded().Json.GetProperty("product").GetProperty("category").GetString());
+        Assert.DoesNotContain("Office >", search.Text + product.Text);
+        Assert.Equal([("X-100", "Office > Printers > Laser"), ("X-200", "Office > Printers")], GetPaths(withV.EnsureSucceeded().Json));
     }
 
     // A product linked into a virtual catalog's root has no category there: every answer shows the path get_product shows,
@@ -571,6 +596,15 @@ public class CatalogToolsAccessTests
     private static List<string> GetSkus(JsonElement page)
     {
         return page.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("sku").GetString()).Order(StringComparer.Ordinal).ToList();
+    }
+
+    // The rows of search_products, by SKU: (SKU, category path).
+    private static List<(string Sku, string Category)> GetPaths(JsonElement json)
+    {
+        return json.GetProperty("products").GetProperty("items").EnumerateArray()
+            .Select(x => (x.GetProperty("sku").GetString(), x.TryGetProperty("category", out var category) ? category.GetString() : null))
+            .OrderBy(x => x.Item1, StringComparer.Ordinal)
+            .ToList();
     }
 
     private static (int InIndex, int Listed, int Hidden, int OutsideDates) GetFigures(JsonElement store)

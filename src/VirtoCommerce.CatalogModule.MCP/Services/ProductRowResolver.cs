@@ -18,7 +18,8 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // (a copy), or a new product in the row's category; the category an existing product moves to; the parent of a
 // variation; and the product permission each row needs on its own catalog, checked for the user. A row that cannot be
 // resolved is refused with the reason; the other rows go on.
-public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StoreProducts storeProducts, ICategoryService categoryService)
+public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StoreProducts storeProducts, ICategoryService categoryService,
+    ProductCategoryPaths categoryPaths)
 {
     // The SKUs one product search looks up.
     public const int SkuBatchSize = 500;
@@ -57,6 +58,8 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
             if (found?.Count == 1)
             {
                 ResolveExisting(row, found[0], category);
+                // The product's path as get_product shows it to the user, for the answers about a move.
+                row.CurrentCategoryPath = categoryPaths.GetPath(row.Product, view.StoreCatalog.Id, view.CategoryReadableCatalogIds);
             }
             else
             {

@@ -95,7 +95,8 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         return examples;
     }
 
-    // The category path of a row's product, as get_product shows it: in the store's catalog, else in the product's own.
+    // The category path of a row's product, as get_product shows it: in the store's catalog, else in the product's own, each
+    // only when the user may read that catalog's categories.
     protected virtual string GetPath(CatalogStoreView view, ProductSetupRow row, IDictionary<string, ProductSetupRow> rowsById,
         IDictionary<string, CatalogProduct> parents)
     {
@@ -109,10 +110,10 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         {
             return rowsById.TryGetValue(row.Product.MainProductId, out var parentRow) && parentRow != row
                 ? GetPath(view, parentRow, rowsById, parents)
-                : parents.TryGetValue(row.Product.MainProductId, out var parent) ? categoryPaths.GetPath(parent, view.StoreCatalog?.Id) : null;
+                : parents.TryGetValue(row.Product.MainProductId, out var parent) ? categoryPaths.GetPath(parent, view.StoreCatalog?.Id, view.CategoryReadableCatalogIds) : null;
         }
 
-        return categoryPaths.GetPath(row.Product, view.StoreCatalog?.Id);
+        return categoryPaths.GetPath(row.Product, view.StoreCatalog?.Id, view.CategoryReadableCatalogIds);
     }
 
     // The parents of the new variations whose parent is not a row here, with their outlines.

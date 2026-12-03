@@ -244,7 +244,7 @@ public class ProductReadTools(
         {
             sku = product.Code,
             name = product.Name,
-            category = categoryPaths.GetPath(product, view.StoreCatalog.Id),
+            category = categoryPaths.GetPath(product, view.StoreCatalog.Id, view.CategoryReadableCatalogIds),
             can_be_bought = canBeBought,
             reason,
         };
@@ -258,7 +258,7 @@ public class ProductReadTools(
         {
             sku = product.Code,
             name = product.Name,
-            category = categoryPaths.GetPath(product, view.StoreCatalog.Id),
+            category = categoryPaths.GetPath(product, view.StoreCatalog.Id, view.CategoryReadableCatalogIds),
             reasons = rows.Where(x => x.BlocksSale).Select(x => new { x.Id, x.Title, x.Fix }).ToList(),
             warnings = rows.Where(x => !x.BlocksSale && x.Severity.EqualsIgnoreCase(McpFindingSeverities.Warning)).Select(x => x.Title).ToList() is { Count: > 0 } warnings ? warnings : null,
             not_shown = notShown.Count > 0 ? notShown : null,
@@ -277,6 +277,19 @@ public class ProductReadTools(
             foreach (var (key, value) in JsonSerializer.SerializeToNode(catalogState, McpSerialization.Options)?.AsObject() ?? [])
             {
                 row[key] = value?.DeepClone();
+            }
+
+            // The part builds the category path without a user: the path shown is the one the user may read.
+            var categoryField = McpSerialization.Options.PropertyNamingPolicy?.ConvertName(nameof(CatalogProductSection.Category)) ?? nameof(CatalogProductSection.Category);
+            var category = categoryPaths.GetPath(product, view.StoreCatalog.Id, view.CategoryReadableCatalogIds);
+
+            if (category == null)
+            {
+                row.Remove(categoryField);
+            }
+            else
+            {
+                row[categoryField] = category;
             }
         }
 

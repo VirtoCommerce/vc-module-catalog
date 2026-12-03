@@ -18,7 +18,7 @@ namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 
 // Catalog's section of a product row: the row's own fields. The rows come resolved by the tools: an existing product's
 // copy, or a new product with its id, code, catalog, category and parent set, and the category an existing product moves
-// to. A field the row leaves out changes nothing; an empty text clears a text field.
+// to, with the paths the user may read. A field the row leaves out changes nothing; an empty text clears a text field.
 public partial class CatalogProductSetupPart
 {
     // The image group an uploaded image is linked in.
@@ -105,9 +105,9 @@ public partial class CatalogProductSetupPart
         }
         else if (IsMoved(row))
         {
-            // The move itself happens on save, through the product mover; the product's copy keeps its category. Its path
-            // now is the one get_product shows, the store's path as the new one's.
-            plan.AddChange("category", categoryPaths.GetPath(product, context.StoreCatalog?.Id), row.CategoryPath);
+            // The move itself happens on save, through the product mover; the product's copy keeps its category. Both
+            // paths are the tools', as the user may read them.
+            plan.AddChange("category", row.CurrentCategoryPath, row.CategoryPath);
         }
 
         PlanName(row, section, plan);
