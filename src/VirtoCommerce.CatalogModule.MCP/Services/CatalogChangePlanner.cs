@@ -251,11 +251,12 @@ public class CatalogChangePlanner(
         return true;
     }
 
-    // "category 'Printers > Inkjet' of catalog 'MFD': 12 products". The approved run's answer is kept for the requester, so it
+    // "category 'Printers > Inkjet' of catalog 'MFD': 12 products". A product count shows only with catalog:products:read on
+    // the linked category's catalog, as every product figure. The approved run's answer is kept for the requester, so it
     // counts nothing of other catalogs.
     protected virtual async Task<string> DescribeLinkAsync(CatalogDraft draft, CatalogLinkSource source)
     {
-        if (source.Category == null || draft.IsApprovedRun)
+        if (source.Category == null || draft.IsApprovedRun || !await access.IsAllowedAsync(draft.User, source.Category, CatalogPermissions.ProductsRead))
         {
             return source.Label;
         }

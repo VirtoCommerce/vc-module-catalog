@@ -64,6 +64,19 @@ public class VirtualCatalogToolsTests
         return user;
     }
 
+    // A builder of V who links X's categories: catalog:categories:read and catalog:categories:link on X, not X's products.
+    private static McpTestUser LinkerOfX()
+    {
+        var user = McpTestUser.Create("linker-of-x").WithPermissions("catalog:access", "store:read");
+
+        foreach (var permission in CatalogReadPermissions.Append("catalog:update"))
+        {
+            user.WithScopedPermission(permission, CatalogScope, CatalogV);
+        }
+
+        return user.WithScopedPermission("catalog:categories:read", CatalogScope, CatalogX).WithScopedPermission("catalog:categories:link", CatalogScope, CatalogX);
+    }
+
     [Fact]
     public async Task Tools_AreVisible_WithCatalogCreate_AndCatalogUpdate()
     {
@@ -644,6 +657,24 @@ public class VirtualCatalogToolsTests
         Assert.Equal("Your catalog:categories:link permission does not cover the catalog of category 'Printers > Laser' of catalog 'Office X'.", link.Error);
         Assert.Equal("Removing a link needs catalog:categories:delete on what it links, as the links API checks it: your permission does not cover the catalog " +
             "of category 'Printers' of catalog 'Office X'.", unlink.Error);
+    }
+
+    // A linked category's product count in the preview is product data: shown with catalog:products:read on the linked
+    // category's catalog, left out without it.
+    [Fact]
+    public async Task Apply_TheProductCountOfALinkedCategory_NeedsProductsRead()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        object arguments = new { catalog_id = CatalogV, changes = new object[] { new { add_link = new { category = LaserX } } } };
+
+        // Act
+        var without = await RunAsync(harness, LinkerOfX(), Apply, arguments, dryRun: true);
+        var with = await RunAsync(harness, LinkerOfX().WithScopedPermission("catalog:products:read", CatalogScope, CatalogX), Apply, arguments, dryRun: true);
+
+        // Assert
+        Assert.Equal(["catalog 'Virtual V': link: category 'Printers > Laser' of catalog 'Office X'"], GetRows(without.EnsureSucceeded().Json));
+        Assert.Equal(["catalog 'Virtual V': link: category 'Printers > Laser' of catalog 'Office X': 1 product"], GetRows(with.EnsureSucceeded().Json));
     }
 
     // A user limited to the catalogs X and V gets the answer of an unknown category for one of Y.

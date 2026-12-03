@@ -89,9 +89,9 @@ public partial class CatalogSetupTools
         "parent, into and from name the virtual catalog's own categories by their path as get_virtual_catalog shows it, or by their id; " +
         "left out, the catalog's root. A link's category or sku names what it brings in, as create_virtual_catalog takes it. Removing an own " +
         "category removes its own subcategories and the links into them, so it needs the delete permission remove_link needs on what each " +
-        "link brings in; nothing of a physical catalog is touched. The preview says how many " +
-        "products each link brings in or takes out, and the stores the change reaches. At most 100 changes a call. Call it with dryRun first. " +
-        "The change is submitted for approval: tell the user an approver must approve it.")]
+        "link brings in; nothing of a physical catalog is touched. The preview says how many products each linked category brings in or " +
+        "takes out when you may read that catalog's products, and the stores the change reaches. At most 100 changes a call. Call it with " +
+        "dryRun first. The change is submitted for approval: tell the user an approver must approve it.")]
     public async Task<CatalogChangePreview> ApplyVirtualCatalogChanges(
         RequestContext<CallToolRequestParams> context,
         [Description("Id of a virtual catalog, as get_catalog_overview names it.")] string catalog_id,

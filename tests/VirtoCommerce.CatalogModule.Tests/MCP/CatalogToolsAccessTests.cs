@@ -283,6 +283,36 @@ public class CatalogToolsAccessTests
         Assert.Equal([("LEAK-Y Catalog", "LEAK-Y Tools", 1), ("Office X", "Printers", 2)], links);
     }
 
+    // A linked category's product count is product data: a user who reads X's categories but not its products sees X's
+    // Printers linked into Office without a count; with catalog:products:read on X, with it.
+    [Fact]
+    public async Task GetVirtualCatalog_TheProductCountOfALinkedCategory_NeedsProductsRead()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+
+        // Act
+        var without = await CallAsync(harness, ReaderOfVAndCategoriesOfX(), "get_virtual_catalog", new { catalog_id = CatalogV });
+        var with = await CallAsync(harness, ReaderOfVAndCategoriesOfX().WithScopedPermission("catalog:products:read", CatalogScope, CatalogX), "get_virtual_catalog",
+            new { catalog_id = CatalogV });
+
+        // Assert
+        var link = Assert.Single(Assert.Single(without.EnsureSucceeded().Json.GetProperty("categories").EnumerateArray()).GetProperty("links").EnumerateArray());
+        Assert.Equal(("Office X", "Printers"), (link.GetProperty("catalog").GetString(), link.GetProperty("path").GetString()));
+        Assert.False(link.TryGetProperty("products", out _));
+        var counted = Assert.Single(Assert.Single(with.EnsureSucceeded().Json.GetProperty("categories").EnumerateArray()).GetProperty("links").EnumerateArray());
+        Assert.Equal(2, counted.GetProperty("products").GetInt32());
+    }
+
+    // catalog:read and catalog:categories:read on V, catalog:categories:read on X: X's categories, not its products, as
+    // catalog:products:read falls back to catalog:read, which X does not give.
+    private static McpTestUser ReaderOfVAndCategoriesOfX()
+    {
+        return McpTestUser.Create("reader-of-v").WithPermissions("catalog:access", "store:read")
+            .WithScopedPermission("catalog:read", CatalogScope, CatalogV)
+            .WithScopedPermission("catalog:categories:read", CatalogScope, CatalogV, CatalogX);
+    }
+
     [Fact]
     public async Task ManagerOfV_SeesNoProductOfTheVirtualStore()
     {

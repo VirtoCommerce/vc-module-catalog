@@ -110,15 +110,16 @@ public class CatalogStructureTools(
             inheritance = InheritanceNote,
             back_office = await links.GetCatalogLinkAsync(),
             next_step = catalog.IsVirtual
-                ? "get_virtual_catalog shows what this virtual catalog links, with product counts."
+                ? "get_virtual_catalog shows what this virtual catalog links, with the product counts you may read."
                 : "search_products and get_product show the products of a store that sells from this catalog.",
         };
     }
 
     [McpServerTool(Name = "get_virtual_catalog", ReadOnly = true, Destructive = false, Idempotent = true)]
     [Description("A virtual catalog's own categories, each with what is linked into it: categories of physical catalogs (their " +
-        "path and catalog, and how many products they bring in) and single products (SKU and name); and the stores that sell " +
-        "from it. At most 200 categories per answer: category opens a branch, depth limits the levels.")]
+        "path and catalog, and how many products they bring in when you may read that catalog's products) and single products (SKU " +
+        "and name); and the stores that sell from it. At most 200 categories per answer: category opens a branch, depth limits the " +
+        "levels.")]
     public async Task<object> GetVirtualCatalog(
         RequestContext<CallToolRequestParams> context,
         [Description("Id of a virtual catalog, as get_catalog_overview names it.")] string catalog_id,
@@ -159,9 +160,10 @@ public class CatalogStructureTools(
             sold_by = reach.Describe(user, storesByCatalog, catalog.Id),
             opened = start?.Path,
             root_links = start == null
-                ? await GetLinkRowsAsync(walk.Links.GetValueOrDefault(string.Empty) ?? [], productLinks.ByCategory.GetValueOrDefault(string.Empty) ?? [], catalogNames)
+                ? await GetLinkRowsAsync(user, walk.Links.GetValueOrDefault(string.Empty) ?? [], productLinks.ByCategory.GetValueOrDefault(string.Empty) ?? [],
+                    catalogNames)
                 : null,
-            categories = await GetCategoryRowsAsync(walk, productLinks, catalogNames),
+            categories = await GetCategoryRowsAsync(user, walk, productLinks, catalogNames),
             shown = GetShownText(walk.Walk, levels),
             product_links_cut = productLinks.Cut ? $"Only the first {MaxProductLinks} linked products are listed." : null,
             links_left_out = walk.Walk.LinksLeftOut || productLinks.LeftOut ? LinksLeftOutNote : null,
@@ -263,7 +265,7 @@ public class CatalogStructureTools(
         }
     }
 
-    protected virtual async Task<IList<object>> GetCategoryRowsAsync(
+    protected virtual async Task<IList<object>> GetCategoryRowsAsync(ClaimsPrincipal user,
         (CatalogTreeWalk Walk, Dictionary<string, IList<Category>> Links) walk,
         (IList<CatalogProduct> Products, Dictionary<string, IList<CatalogProduct>> ByCategory, bool Cut, bool LeftOut) productLinks,
         Dictionary<string, string> catalogNames)
@@ -278,7 +280,7 @@ public class CatalogStructureTools(
                 name = node.Category.Name,
                 path = node.Path,
                 active = node.Category.IsActive != false,
-                links = await GetLinkRowsAsync(walk.Links.GetValueOrDefault(node.Category.Id) ?? [],
+                links = await GetLinkRowsAsync(user, walk.Links.GetValueOrDefault(node.Category.Id) ?? [],
                     productLinks.ByCategory.GetValueOrDefault(node.Category.Id) ?? [], catalogNames),
             });
         }
@@ -286,20 +288,25 @@ public class CatalogStructureTools(
         return rows;
     }
 
-    // A linked category with its path in its own catalog and the products it brings in; a linked product with its SKU.
-    protected virtual async Task<IList<object>> GetLinkRowsAsync(IList<Category> categories, IList<CatalogProduct> products, Dictionary<string, string> catalogNames)
+    // A linked category with its path in its own catalog and the products it brings in; a linked product with its SKU. The
+    // product count shows only with catalog:products:read on the linked category's catalog, as every product figure: without
+    // it, the row leaves the count out.
+    protected virtual async Task<IList<object>> GetLinkRowsAsync(ClaimsPrincipal user, IList<Category> categories, IList<CatalogProduct> products,
+        Dictionary<string, string> catalogNames)
     {
         var rows = new List<object>();
 
         foreach (var category in categories)
         {
+            int? productCount = await access.IsAllowedAsync(user, category, CatalogPermissions.ProductsRead) ? await CountProductsAsync(category) : null;
+
             rows.Add(new
             {
                 category_id = category.Id,
                 catalog = catalogNames.GetValueOrDefault(category.CatalogId, category.CatalogId),
                 catalog_id = category.CatalogId,
                 path = GetOwnPath(category),
-                products = await CountProductsAsync(category),
+                products = productCount,
             });
         }
 
