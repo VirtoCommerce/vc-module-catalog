@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Model;
 
@@ -12,6 +13,10 @@ public class CatalogStoreView
 
     // The store's catalog, physical or virtual.
     public Catalog StoreCatalog { get; set; }
+
+    // The store's catalogs as the call worked them out, once: the product setup and the other views of the store in the
+    // same call or job run take them instead of working them out again.
+    public StoreCatalogs StoreCatalogs { get; set; }
 
     // The physical catalogs whose products the store sells and the user may read.
     public IList<Catalog> ReadableCatalogs { get; set; } = [];

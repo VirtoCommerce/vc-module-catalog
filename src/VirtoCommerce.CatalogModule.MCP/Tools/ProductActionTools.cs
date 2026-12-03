@@ -117,7 +117,7 @@ public class ProductActionTools(
         var requester = await principals.CreateRequesterAsync(requesterId, user.GetUserId());
         if (requester != null)
         {
-            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id), action, skus, rows);
+            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id, view.StoreCatalogs), action, skus, rows);
         }
 
         var plan = await planner.PlanAsync(user, view, action, mode, rows, isApprovedRun: !dryRun);
@@ -251,7 +251,7 @@ public class ProductActionTools(
         }
 
         var catalogIds = changed.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
-        preview.SoldBy = await reach.DescribeProductStoresAsync(user, catalogIds);
+        preview.SoldBy = await reach.DescribeProductStoresAsync(user, catalogIds, view);
         preview.Storefront = await indexingTexts.GetIndexingSentenceAsync();
         preview.NextStep = "After approval a background job works through the products in batches; get_job_status follows it, and its result names every refused product.";
 

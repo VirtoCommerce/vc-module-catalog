@@ -33,7 +33,7 @@ public class ProductSavePlanner(ProductRowReader reader, ProductRowResolver reso
         }
 
         await resolver.ResolveAsync(user, view, rows, isApprovedRun);
-        await setupService.PlanAsync(view.Store, rows);
+        await setupService.PlanAsync(view.Store, rows, view.StoreCatalogs);
         CheckPartPermissions(user, rows, isApprovedRun);
         resolver.RefuseVariationsOfRefusedParents(rows);
 

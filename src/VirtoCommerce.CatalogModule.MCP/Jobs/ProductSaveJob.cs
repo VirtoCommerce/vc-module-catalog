@@ -51,7 +51,8 @@ public class ProductSaveJob(
             ?? throw new InvalidOperationException("The user the change runs as no longer exists or is locked out.");
         var requester = await principals.CreateRequesterAsync(payload.RequesterId, payload.UserId);
         var view = await access.GetStoreViewAsync(user, payload.StoreId);
-        var requesterView = requester == null ? null : await access.GetStoreViewAsync(requester, payload.StoreId);
+        // The store's catalogs are worked out once for the run: the requester's view and every batch take the user's.
+        var requesterView = requester == null ? null : await access.GetStoreViewAsync(requester, payload.StoreId, view.StoreCatalogs);
         var result = AbstractTypeFactory<ProductSaveResult>.TryCreateInstance();
         result.RowCount = products.Count;
         var refusedSkus = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -101,7 +102,7 @@ public class ProductSaveJob(
             }
 
             var saved = rows.Where(x => !x.IsRefused).ToList();
-            await setupService.ApplyAsync(view.Store, saved);
+            await setupService.ApplyAsync(view.Store, saved, view.StoreCatalogs);
 
             foreach (var row in saved)
             {

@@ -53,7 +53,9 @@ public class ProductActionJob(
         var rows = await planner.ResolveAsync(user, view, payload.Action, skus, isApprovedRun: true);
         if (requester != null)
         {
-            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, payload.StoreId), payload.Action, skus, rows);
+            // The store's catalogs are worked out once for the run: the requester's view and every batch take the user's.
+            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, payload.StoreId, view.StoreCatalogs), payload.Action,
+                skus, rows);
         }
 
         foreach (var row in rows.Where(x => x.IsRefused))

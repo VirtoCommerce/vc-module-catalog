@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Model.Search;
@@ -18,17 +19,24 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupService productSetupService, CatalogAccess access)
 {
     // Every store under each catalog it sells from, its own catalog included, read once per call: an installation has
-    // few stores.
-    public virtual async Task<IDictionary<string, IList<Store>>> GetStoresByCatalogAsync()
+    // few stores. storeCatalogs: the stores' catalogs the call worked out already, by store id, which are taken as they are;
+    // the ones worked out here are added, so the call works out each store's catalogs once.
+    public virtual async Task<IDictionary<string, IList<Store>>> GetStoresByCatalogAsync(IDictionary<string, StoreCatalogs> storeCatalogs = null)
     {
         var result = new Dictionary<string, IList<Store>>(StringComparer.OrdinalIgnoreCase);
         var criteria = AbstractTypeFactory<StoreSearchCriteria>.TryCreateInstance();
         var stores = await storeSearchService.SearchAllNoCloneAsync(criteria);
+        storeCatalogs ??= new Dictionary<string, StoreCatalogs>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var store in stores.Where(x => !string.IsNullOrEmpty(x.Catalog)))
         {
-            var storeCatalogs = await productSetupService.GetStoreCatalogsAsync(store);
-            var catalogIds = storeCatalogs.Catalogs.Select(x => x.Id).Append(store.Catalog).Distinct(StringComparer.OrdinalIgnoreCase);
+            if (!storeCatalogs.TryGetValue(store.Id, out var catalogs))
+            {
+                catalogs = await productSetupService.GetStoreCatalogsAsync(store);
+                storeCatalogs[store.Id] = catalogs;
+            }
+
+            var catalogIds = catalogs.Catalogs.Select(x => x.Id).Append(store.Catalog).Distinct(StringComparer.OrdinalIgnoreCase);
 
             foreach (var catalogId in catalogIds)
             {
@@ -52,10 +60,17 @@ public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupS
     }
 
     // The stores a change of products of the catalogs reaches, as a sentence: the stores the user may read are named and the
-    // others counted.
-    public virtual async Task<string> DescribeProductStoresAsync(ClaimsPrincipal user, IList<string> catalogIds)
+    // others counted. view: the store of the call, whose catalogs the call worked out already.
+    public virtual async Task<string> DescribeProductStoresAsync(ClaimsPrincipal user, IList<string> catalogIds, CatalogStoreView view = null)
     {
-        var storesByCatalog = await GetStoresByCatalogAsync();
+        var known = new Dictionary<string, StoreCatalogs>(StringComparer.OrdinalIgnoreCase);
+
+        if (view?.StoreCatalogs != null)
+        {
+            known[view.Store.Id] = view.StoreCatalogs;
+        }
+
+        var storesByCatalog = await GetStoresByCatalogAsync(known);
         var stores = catalogIds
             .SelectMany(x => storesByCatalog.TryGetValue(x, out var list) ? list : [])
             .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase)

@@ -84,7 +84,7 @@ public class ProductSaveTools(
         var requester = await principals.CreateRequesterAsync(requesterId, user.GetUserId());
         if (requester != null)
         {
-            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id), products, rows);
+            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id, view.StoreCatalogs), products, rows);
         }
 
         if (!rows.Any(x => !x.IsRefused && x.HasChanges))
@@ -188,7 +188,7 @@ public class ProductSaveTools(
 
         AddRefusedWarnings(preview, refused);
         AddPartWarnings(preview, saved);
-        preview.SoldBy = await GetSoldByAsync(user, saved);
+        preview.SoldBy = await GetSoldByAsync(user, view, saved);
         preview.Storefront = await indexingTexts.GetIndexingSentenceAsync();
         preview.NextStep = "After approval a background job saves the rows in batches; get_job_status follows it, and its result names every refused row and every image not found.";
 
@@ -196,11 +196,11 @@ public class ProductSaveTools(
     }
 
     // The stores that sell the rows' products: the ones the user may read by name, the others counted.
-    protected virtual Task<string> GetSoldByAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows)
+    protected virtual Task<string> GetSoldByAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows)
     {
         var catalogIds = rows.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
 
-        return reach.DescribeProductStoresAsync(user, catalogIds);
+        return reach.DescribeProductStoresAsync(user, catalogIds, view);
     }
 
     // "3 rows refused: approval saves the others.", then each refused row with its reasons.

@@ -310,7 +310,7 @@ public class ProductActionPlanner(
 
         foreach (var batch in rows.Chunk(ProductActionJob.BatchSize))
         {
-            findings.AddRange(await setupService.CheckAsync(view.Store, batch.Select(x => x.Product).ToList()));
+            findings.AddRange(await setupService.CheckAsync(view.Store, batch.Select(x => x.Product).ToList(), view.StoreCatalogs));
         }
 
         var findingsByProduct = findings.ToLookup(x => x.ObjectId, StringComparer.OrdinalIgnoreCase);

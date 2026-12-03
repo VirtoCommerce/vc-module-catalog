@@ -56,17 +56,18 @@ public class CatalogAccess(
     }
 
     // The store and the catalogs it sells from, as the user may see them: the lists and figures of the store's products
-    // cover the physical catalogs whose products the user may read.
-    public virtual async Task<CatalogStoreView> GetStoreViewAsync(ClaimsPrincipal user, string storeId)
+    // cover the physical catalogs whose products the user may read. storeCatalogs: the store's catalogs as the call worked
+    // them out already, such as for another user's view of the store; left out, they are worked out here.
+    public virtual async Task<CatalogStoreView> GetStoreViewAsync(ClaimsPrincipal user, string storeId, StoreCatalogs storeCatalogs = null)
     {
         var store = await GetReadableStoreAsync(user, storeId);
 
-        return await GetStoreViewAsync(user, store);
+        return await GetStoreViewAsync(user, store, storeCatalogs);
     }
 
-    public virtual async Task<CatalogStoreView> GetStoreViewAsync(ClaimsPrincipal user, Store store)
+    public virtual async Task<CatalogStoreView> GetStoreViewAsync(ClaimsPrincipal user, Store store, StoreCatalogs storeCatalogs = null)
     {
-        var storeCatalogs = await productSetupService.GetStoreCatalogsAsync(store);
+        storeCatalogs ??= await productSetupService.GetStoreCatalogsAsync(store);
 
         if (storeCatalogs.StoreCatalog == null)
         {
@@ -78,6 +79,7 @@ public class CatalogAccess(
         var view = AbstractTypeFactory<CatalogStoreView>.TryCreateInstance();
         view.Store = store;
         view.StoreCatalog = storeCatalogs.StoreCatalog;
+        view.StoreCatalogs = storeCatalogs;
         view.ReadableCatalogs = storeCatalogs.Catalogs.Where(x => readableIds.ContainsIgnoreCase(x.Id)).ToList();
         view.OtherCatalogIds = storeCatalogs.Catalogs.Select(x => x.Id).Where(x => !readableIds.ContainsIgnoreCase(x)).ToList();
         // An index query leaves out every product linked into a catalog the user may not read, so a readable catalog whose

@@ -225,7 +225,7 @@ public class ProductReadTools(
 
     protected virtual async Task<IList<McpFinding>> CheckAsync(CatalogStoreView view, IList<CatalogProduct> products)
     {
-        return products.Count == 0 ? [] : await setupService.CheckAsync(view.Store, products.Select(x => x.Id).ToList());
+        return products.Count == 0 ? [] : await setupService.CheckAsync(view.Store, products.Select(x => x.Id).ToList(), view.StoreCatalogs);
     }
 
     // A product of a list: what it is, where customers find it, and whether they can buy it.
@@ -269,7 +269,7 @@ public class ProductReadTools(
     // it is not shown.
     protected virtual async Task<JsonObject> GetProductRowAsync(ClaimsPrincipal user, CatalogStoreView view, CatalogProduct product)
     {
-        var states = await setupService.GetStatesAsync(view.Store, [product.Id]);
+        var states = await setupService.GetStatesAsync(view.Store, [product.Id], view.StoreCatalogs);
         var row = new JsonObject();
 
         if (states.TryGetValue(CatalogProductSetupPart.PartName, out var catalogStates) && catalogStates.TryGetValue(product.Id, out var catalogState))

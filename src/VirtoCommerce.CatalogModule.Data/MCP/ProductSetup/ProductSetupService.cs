@@ -69,9 +69,9 @@ public class ProductSetupService(
         return result;
     }
 
-    public virtual async Task<IDictionary<string, IDictionary<string, object>>> GetStatesAsync(Store store, IList<string> productIds)
+    public virtual async Task<IDictionary<string, IDictionary<string, object>>> GetStatesAsync(Store store, IList<string> productIds, StoreCatalogs storeCatalogs = null)
     {
-        var context = await CreateContextAsync(store, productIds);
+        var context = await CreateContextAsync(store, productIds, storeCatalogs);
         var result = new Dictionary<string, IDictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var part in GetParts().OfType<IProductSetupState>())
@@ -91,20 +91,20 @@ public class ProductSetupService(
         return result;
     }
 
-    public virtual async Task<IList<McpFinding>> CheckAsync(Store store, IList<string> productIds)
+    public virtual async Task<IList<McpFinding>> CheckAsync(Store store, IList<string> productIds, StoreCatalogs storeCatalogs = null)
     {
-        var context = await CreateContextAsync(store, productIds);
+        var context = await CreateContextAsync(store, productIds, storeCatalogs);
 
         return await RunChecksAsync(context);
     }
 
-    public virtual async Task<IList<McpFinding>> CheckAsync(Store store, IList<CatalogProduct> products)
+    public virtual async Task<IList<McpFinding>> CheckAsync(Store store, IList<CatalogProduct> products, StoreCatalogs storeCatalogs = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(products);
 
         // Copies, which a part may change in place: the caller's products stay as they are.
-        var context = await CreateCheckContextAsync(store, products.Select(x => x.CloneTyped()).ToList());
+        var context = await CreateCheckContextAsync(store, products.Select(x => x.CloneTyped()).ToList(), storeCatalogs);
 
         return await RunChecksAsync(context);
     }
@@ -118,9 +118,9 @@ public class ProductSetupService(
     }
 
     // Catalog's part plans first: a row it refuses is not given to the parts after it, which plan on its product.
-    public virtual async Task PlanAsync(Store store, IList<ProductSetupRow> rows)
+    public virtual async Task PlanAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs = null)
     {
-        var context = await CreateContextAsync(store, rows);
+        var context = await CreateContextAsync(store, rows, storeCatalogs);
 
         foreach (var part in GetParts().OfType<IProductSetupSection>())
         {
@@ -140,9 +140,9 @@ public class ProductSetupService(
 
     // Catalog's part saves the new and changed products first, so the parts after it work on saved products; each other
     // part applies only the rows its plan changes.
-    public virtual async Task ApplyAsync(Store store, IList<ProductSetupRow> rows)
+    public virtual async Task ApplyAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs = null)
     {
-        var context = await CreateContextAsync(store, rows);
+        var context = await CreateContextAsync(store, rows, storeCatalogs);
         var applied = rows.Where(x => !x.IsRefused).ToList();
 
         foreach (var part in GetParts().OfType<IProductSetupSection>())
@@ -160,12 +160,12 @@ public class ProductSetupService(
     }
 
     // The context of rows: their products are the rows' own, as the tools resolved them and the parts plan them.
-    protected virtual async Task<ProductSetupContext> CreateContextAsync(Store store, IList<ProductSetupRow> rows)
+    protected virtual async Task<ProductSetupContext> CreateContextAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(rows);
 
-        var storeCatalogs = await GetStoreCatalogsAsync(store);
+        storeCatalogs ??= await GetStoreCatalogsAsync(store);
         var context = AbstractTypeFactory<ProductSetupContext>.TryCreateInstance();
         context.Store = store.CloneTyped();
         context.StoreCatalog = storeCatalogs.StoreCatalog;
@@ -175,7 +175,7 @@ public class ProductSetupService(
         return context;
     }
 
-    protected virtual async Task<ProductSetupContext> CreateContextAsync(Store store, IList<string> productIds)
+    protected virtual async Task<ProductSetupContext> CreateContextAsync(Store store, IList<string> productIds, StoreCatalogs storeCatalogs)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(productIds);
@@ -184,13 +184,13 @@ public class ProductSetupService(
         // Copies, which a part may change in place.
         IList<CatalogProduct> products = ids.Count == 0 ? [] : await itemService.GetAsync(ids, ProductResponseGroup.ToString());
 
-        return await CreateCheckContextAsync(store, products);
+        return await CreateCheckContextAsync(store, products, storeCatalogs);
     }
 
     // The context of a check: the products, and what the search index holds for them.
-    protected virtual async Task<ProductSetupContext> CreateCheckContextAsync(Store store, IList<CatalogProduct> products)
+    protected virtual async Task<ProductSetupContext> CreateCheckContextAsync(Store store, IList<CatalogProduct> products, StoreCatalogs storeCatalogs)
     {
-        var storeCatalogs = await GetStoreCatalogsAsync(store);
+        storeCatalogs ??= await GetStoreCatalogsAsync(store);
         var context = AbstractTypeFactory<ProductSetupContext>.TryCreateInstance();
         context.Store = store.CloneTyped();
         context.StoreCatalog = storeCatalogs.StoreCatalog;

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.MCP.Core;
@@ -69,12 +70,14 @@ public class CatalogOverviewTools(
             totalCount = 1;
         }
 
-        var storesByCatalog = await reach.GetStoresByCatalogAsync();
+        // Each store's catalogs are worked out once: the reach works them out, the stores' rows take them.
+        var storeCatalogs = new Dictionary<string, StoreCatalogs>(StringComparer.OrdinalIgnoreCase);
+        var storesByCatalog = await reach.GetStoresByCatalogAsync(storeCatalogs);
         var rows = new List<object>();
 
         foreach (var store in stores)
         {
-            rows.Add(await GetStoreRowAsync(user, store, storesByCatalog));
+            rows.Add(await GetStoreRowAsync(user, store, storesByCatalog, storeCatalogs.GetValueOrDefault(store.Id)));
         }
 
         return new
@@ -116,13 +119,15 @@ public class CatalogOverviewTools(
         return (result.Results, result.TotalCount);
     }
 
-    protected virtual async Task<object> GetStoreRowAsync(ClaimsPrincipal user, Store store, IDictionary<string, IList<Store>> storesByCatalog)
+    // storeCatalogs: the store's catalogs as the call worked them out; null when it did not.
+    protected virtual async Task<object> GetStoreRowAsync(ClaimsPrincipal user, Store store, IDictionary<string, IList<Store>> storesByCatalog,
+        StoreCatalogs storeCatalogs)
     {
         CatalogStoreView view;
 
         try
         {
-            view = await access.GetStoreViewAsync(user, store);
+            view = await access.GetStoreViewAsync(user, store, storeCatalogs);
         }
         catch (McpException ex)
         {
