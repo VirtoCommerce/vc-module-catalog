@@ -130,7 +130,7 @@ public class ProductChangeExamples(IItemService itemService)
             .ToList();
 
         return ids.Count == 0
-            ? new Dictionary<string, CatalogProduct>()
+            ? new Dictionary<string, CatalogProduct>(StringComparer.OrdinalIgnoreCase)
             : (await itemService.GetAsync(ids, ParentResponseGroup)).ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
     }
 

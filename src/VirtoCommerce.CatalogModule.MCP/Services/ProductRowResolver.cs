@@ -47,7 +47,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
                 continue;
             }
 
-            var category = string.IsNullOrWhiteSpace(section.Category) ? null : await ResolveCategoryAsync(user, view, section.Category.Trim(), categories);
+            var category = string.IsNullOrWhiteSpace(section.Category) ? null : await ResolveCategoryAsync(user, view, section.Category.Trim(), categories, isApprovedRun);
             if (category?.Error != null)
             {
                 row.Errors.Add(category.Error);
@@ -129,8 +129,10 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
     }
 
     // A category of the store's tree, by its path or id, as customers browse it: in a virtual catalog, an own category takes
-    // the one physical category linked directly into it, as products live in physical catalogs only.
-    protected virtual async Task<ResolvedCategory> ResolveCategoryAsync(ClaimsPrincipal user, CatalogStoreView view, string value, IDictionary<string, ResolvedCategory> cache)
+    // the one physical category linked directly into it, as products live in physical catalogs only. In an approved run,
+    // read with the approver's access, a refusal counts the categories several share and names none.
+    protected virtual async Task<ResolvedCategory> ResolveCategoryAsync(ClaimsPrincipal user, CatalogStoreView view, string value, IDictionary<string, ResolvedCategory> cache,
+        bool isApprovedRun)
     {
         if (cache.TryGetValue(value, out var cached))
         {
@@ -143,7 +145,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         CatalogTreeNode node;
         try
         {
-            node = await tree.FindAsync(user, view.StoreCatalog, value, CategoryResponseGroup);
+            node = await tree.FindAsync(user, view.StoreCatalog, value, CategoryResponseGroup, isApprovedRun);
         }
         catch (McpException ex)
         {
@@ -158,9 +160,12 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
 
             if (linked.Count != 1)
             {
-                result.Error = linked.Count == 0
-                    ? $"No category of a physical catalog is linked into '{node.Path}'. Link one with apply_virtual_catalog_changes, or give the path of a linked category."
-                    : $"Several categories are linked into '{node.Path}': {string.Join(", ", linked.Select(x => $"'{x.Path}'"))}. Give the path of one of them.";
+                result.Error = linked.Count switch
+                {
+                    0 => $"No category of a physical catalog is linked into '{node.Path}'. Link one with apply_virtual_catalog_changes, or give the path of a linked category.",
+                    _ when isApprovedRun => $"{linked.Count} categories are linked into '{node.Path}'. Give the path of one of them.",
+                    _ => $"Several categories are linked into '{node.Path}': {string.Join(", ", linked.Select(x => $"'{x.Path}'"))}. Give the path of one of them.",
+                };
                 return result;
             }
 

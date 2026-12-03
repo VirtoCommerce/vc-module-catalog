@@ -17,7 +17,6 @@ using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
 using VirtoCommerce.Platform.Core;
 using VirtoCommerce.Platform.Core.Common;
-using VirtoCommerce.Platform.Core.Settings;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
@@ -208,9 +207,15 @@ public partial class CatalogSetupTools
     }
 
     // A catalog of the same name is no error, as the back office allows it, but the approver sees it: a repeated call makes
-    // another virtual catalog. Only catalogs the user may read are named.
+    // another virtual catalog. Only catalogs the user may read are named; the approved run's answer is kept for the
+    // requester, so it names none.
     protected virtual async Task AddSameNameWarningAsync(ClaimsPrincipal user, CatalogChangePlan plan)
     {
+        if (plan.Draft.IsApprovedRun)
+        {
+            return;
+        }
+
         var catalog = plan.Draft.Catalog;
 
         foreach (var other in (await catalogSearchService.SearchAllNoCloneAsync(AbstractTypeFactory<CatalogSearchCriteria>.TryCreateInstance()))

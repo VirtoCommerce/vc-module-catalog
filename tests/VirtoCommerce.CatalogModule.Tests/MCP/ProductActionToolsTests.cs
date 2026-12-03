@@ -60,7 +60,7 @@ public class ProductActionToolsTests
         Assert.Empty(reader);
     }
 
-    // The list guards the products, and a mode is needed to take them off sale: each is checked before anything is read.
+    // The list guards the products, and a mode is needed to take them off sale: each is checked before any product is read.
     [Theory]
     [InlineData(Delete, "no names", "skus is empty: name the products, each by its SKU, and their number as expected_count.")]
     [InlineData(Delete, "no count", "expected_count is required: the number of products the call names, so products lost on the way are found.")]
@@ -237,6 +237,25 @@ public class ProductActionToolsTests
         var json = result.EnsureSucceeded().Json;
         Assert.Equal("Puts 1 product on sale. By category: Printers 1. Unchanged: 1 product.", GetText(json, "summary"));
         Assert.Equal(["X-200: Old printer -> on sale"], GetChanges(json));
+    }
+
+    // The dry run checks the products a batch at a time, as the job does: a search provider returns at most so many
+    // documents a request, and the test index refuses a request of more than 100.
+    [Fact]
+    public async Task PutOnSale_DryRun_ChecksTheProductsABatchAtATime()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        var products = Enumerable.Range(1, ProductActionJob.BatchSize + 1).Select(x => Product($"n-{x}", $"N-{x}", PrintersX, isActive: false)).ToList();
+        data.Products.AddRange(products);
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), PutOnSale, products.Select(x => x.Code).ToArray());
+
+        // Assert
+        var json = result.EnsureSucceeded().Json;
+        Assert.Equal("Puts 101 products on sale. By category: Printers 101.", GetText(json, "summary"));
     }
 
     // The check runs on the product as the plan leaves it: what else keeps it from being bought refuses it, named, also when

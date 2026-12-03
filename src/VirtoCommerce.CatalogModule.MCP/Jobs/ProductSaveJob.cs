@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
-using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
@@ -167,7 +166,8 @@ public class ProductSaveJob(
             .ToList();
     }
 
-    // How many of the products changed are in the search index now, counted by their ids.
+    // How many of the products changed are in the search index now, counted by their ids; null when the index cannot be
+    // read: the rows are saved, and a count that fails does not fail the finished job.
     protected virtual async Task<string> GetIndexTextAsync(IList<string> ids)
     {
         if (ids.Count == 0)
@@ -176,13 +176,24 @@ public class ProductSaveJob(
         }
 
         long indexed = 0;
-        foreach (var batch in ids.Chunk(IndexCountBatchSize))
+
+        try
         {
-            var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
-            request.Filter = new IdsFilter { Values = batch };
-            // The provider of Elasticsearch through NEST counts exactly only when one document is asked for.
-            request.Take = 1;
-            indexed += (await searchProvider.SearchAsync(KnownDocumentTypes.Product, request)).TotalCount;
+            foreach (var batch in ids.Chunk(IndexCountBatchSize))
+            {
+                var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
+                request.Filter = new IdsFilter { Values = batch };
+                // The provider of Elasticsearch through NEST counts exactly only when one document is asked for.
+                request.Take = 1;
+                indexed += (await searchProvider.SearchAsync(KnownDocumentTypes.Product, request)).TotalCount;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The answer never carries an exception's text: it may hold a third party's trace or a secret.
+            logger.LogError(ex, "The search index could not count the products that save_products created or updated");
+
+            return null;
         }
 
         return string.Create(CultureInfo.InvariantCulture,

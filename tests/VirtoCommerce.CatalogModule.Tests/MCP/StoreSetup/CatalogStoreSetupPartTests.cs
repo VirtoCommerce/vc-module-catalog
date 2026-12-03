@@ -952,9 +952,10 @@ public partial class CatalogStoreSetupPartTests
         Assert.Equal(["catalog:read", "catalog:update"], plan.RequiredPermissions);
     }
 
-    private CatalogStoreSetupPart CreatePart()
+    private CatalogStoreSetupPart CreatePart(CatalogStoreSetupFilters storeFilters = null)
     {
-        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object, CreateStoreFilters());
+        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object,
+            storeFilters ?? CreateStoreFilters());
     }
 
     private BaseSkippingCatalogStoreSetupPart CreateBaseSkippingPart()
@@ -962,8 +963,9 @@ public partial class CatalogStoreSetupPartTests
         return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object, CreateStoreFilters());
     }
 
-    // The filters as the module keeps them: the browse filter service in the store's settings, through the store service.
-    private CatalogStoreSetupFilters CreateStoreFilters()
+    // The filters as the module keeps them: the browse filter service in the store's settings, through the store service;
+    // or the browse filter service given.
+    private CatalogStoreSetupFilters CreateStoreFilters(IBrowseFilterService browseFilterService = null)
     {
         var propertyService = new Mock<IPropertyService>();
         propertyService
@@ -978,7 +980,8 @@ public partial class CatalogStoreSetupPartTests
             .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.Search.DefaultAggregationSize.Name, It.IsAny<string>(), It.IsAny<string>()))
             .ReturnsAsync(new ObjectSettingEntry { Value = 25 });
 
-        return new CatalogStoreSetupFilters(propertyService.Object, new BrowseFilterService(_storeService.Object), measureService.Object, settingsManager.Object);
+        return new CatalogStoreSetupFilters(propertyService.Object, browseFilterService ?? new BrowseFilterService(_storeService.Object), measureService.Object,
+            settingsManager.Object);
     }
 
     // A store as the store service returns it: with the settings registered for stores, the filters' one among them.

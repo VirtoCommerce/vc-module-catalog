@@ -190,8 +190,9 @@ public class CatalogDraftTree(
     }
 
     // Walks the path from the root, one level at a time. A name that two categories of a level share is refused with
-    // their ids; a path that goes on below a category linked from another catalog is refused, as its subcategories belong
-    // to that catalog.
+    // their ids, or with their count in an approved run, whose answer is kept for the requester: the categories linked in
+    // are read with the approver's access. A path that goes on below a category linked from another catalog is refused,
+    // as its subcategories belong to that catalog.
     protected virtual async Task<CatalogDraftCategory> FindByPathAsync(CatalogDraft draft, string path)
     {
         var names = path.Split('>', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -216,7 +217,7 @@ public class CatalogDraftTree(
             if (matches.Count > 1)
             {
                 throw new McpException($"'{path}' names {matches.Count} categories: give the id of one of " +
-                    $"{string.Join(", ", matches.Select(x => x.IsNew ? "a category this call adds" : x.Key))}.");
+                    (draft.IsApprovedRun ? "them." : $"{string.Join(", ", matches.Select(x => x.IsNew ? "a category this call adds" : x.Key))}."));
             }
 
             node = matches.FirstOrDefault();

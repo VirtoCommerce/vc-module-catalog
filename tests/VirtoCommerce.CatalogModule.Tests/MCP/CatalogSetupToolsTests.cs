@@ -1044,6 +1044,7 @@ public class CatalogSetupToolsTests
         Assert.Equal(unknown.Error, ofY.Error.Replace(ToolsY, "nope-category"));
     }
 
+    // The answer never carries the exception's text, which the platform log has.
     [Fact]
     public async Task ApplyCatalogChanges_AFailureHalfWay_SaysWhatWasAppliedAndWhatWasNot()
     {
@@ -1064,10 +1065,32 @@ public class CatalogSetupToolsTests
         // Assert
         Assert.False(result.Succeeded);
         Assert.Contains("Catalog 'Office X' is changed only in part. Applied: change 1 (add_category category 'Printers > Inkjet'). " +
-            "Failed: change 2 (add_property property 'broken' of category 'Printers'): The database is not reachable. Not applied: 1 change after it. " +
-            "Nothing was rolled back.", result.Error);
+            "Failed: change 2 (add_property property 'broken' of category 'Printers'): It could not be applied; the platform log has the details. " +
+            "Not applied: 1 change after it. Nothing was rolled back.", result.Error);
+        Assert.DoesNotContain("The database is not reachable.", result.Error);
         Assert.Equal(["save categories Inkjet"], data.Writes);
         Assert.Equal("Laser", data.GetCategory(LaserX).Name);
+    }
+
+    // A change saved in part says what was saved before the failure, and not the exception's text.
+    [Fact]
+    public async Task ApplyCatalogChanges_DictionaryValuesThatFail_SayThePropertyWasAdded()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.FailingSaves.Add("broken");
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await ApplyAsync(harness, CatalogBuilder(), CatalogX,
+            new object[] { new { add_property = new { category = "Printers", property = new { name = "color", values = new[] { "red", "broken" } } } } }, dryRun: false);
+
+        // Assert
+        Assert.False(result.Succeeded);
+        Assert.Contains("Failed: change 1 (add_property property 'color' of category 'Printers'): The properties were added, but not their dictionary values; " +
+            "the platform log has the details.", result.Error);
+        Assert.DoesNotContain("The database is not reachable.", result.Error);
+        Assert.Equal(["save properties color"], data.Writes);
     }
 
     // dryRun false: the change as approved, run by its approver.

@@ -529,6 +529,29 @@ public class ProductSaveToolsTests
             GetText(context.Result.GetProperty("images_missing")[0], "reason"));
     }
 
+    // An image linked already stays as it is, with its id and its texts: ItemService gives its Url as an absolute address
+    // and keeps the stored path in RelativeUrl.
+    [Fact]
+    public async Task Job_AnImageLinkedAlready_StaysAsItIs()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        var path = $"catalog/uploads/{StoreX}/X-100/side.jpg";
+        data.Assets.Files[path] = [4, 5, 6];
+        data.GetProduct(LaserPrinter).Images =
+        [
+            new Image { Id = "image-1", Name = "side.jpg", Url = $"https://cdn.example.com/{path}", RelativeUrl = path, AltText = "Side view", Group = "images" },
+        ];
+        object[] rows = [new { sku = "X-100", name = "Laser printer II", images = new[] { "side.jpg" } }];
+
+        // Act
+        await RunJobAsync(data, rows);
+
+        // Assert
+        var image = Assert.Single(data.GetProduct(LaserPrinter).Images);
+        Assert.Equal(("image-1", "Side view", path), (image.Id, image.AltText, image.RelativeUrl));
+    }
+
     [Fact]
     public async Task Job_AUserWhoIsGone_FailsTheJob()
     {
@@ -830,6 +853,26 @@ public class ProductSaveToolsTests
         Assert.Equal(["category: -> Office > Printers", "name: -> Desk lamp"], GetChanges(json.GetProperty("rows")[0]));
         Assert.DoesNotContain(Marker, json.GetRawText());
         Assert.Contains("Several categories are linked into 'Office'", everyCatalog.Error);
+    }
+
+    // An own category that several categories are linked into is refused: the dry run names them; the job runs as the
+    // approver, who may read catalogs the requester may not, and its result, kept for the requester, counts them.
+    [Fact]
+    public async Task SaveProducts_AnOwnCategorySeveralCategoriesAreLinkedInto_IsRefused()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        await using var harness = CreateHarness(data);
+        object[] rows = [new { sku = "NEW-V", name = "Desk lamp", category = "Office" }];
+
+        // Act
+        var dryRun = await SaveAsync(harness, ProductManager(), StoreV, rows);
+        var job = await RunJobAsync(data, new ProductSaveJobPayload { StoreId = StoreV, UserId = JobUserId, Products = [JsonSerializer.SerializeToElement(rows[0])] });
+
+        // Assert
+        Assert.Contains("Several categories are linked into 'Office': 'Office > LEAK-Y Tools', 'Office > Printers'. Give the path of one of them.", dryRun.Error);
+        Assert.Equal("2 categories are linked into 'Office'. Give the path of one of them.", GetText(job.Result.GetProperty("refused")[0], "reason"));
+        Assert.DoesNotContain(Marker, job.Result.GetRawText());
     }
 
     // A row's product permission is checked on its own catalog.

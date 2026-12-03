@@ -75,7 +75,7 @@ public class CatalogTree(
     // down; each node after its parent.
     public virtual async Task<CatalogTreeWalk> WalkAsync(ClaimsPrincipal user, Catalog catalog, CatalogTreeNode start, int maxDepth, int maxCount, string responseGroup)
     {
-        var walk = new CatalogTreeWalk();
+        var walk = AbstractTypeFactory<CatalogTreeWalk>.TryCreateInstance();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var level = new List<CatalogTreeNode> { start };
 
@@ -116,8 +116,8 @@ public class CatalogTree(
 
     // A category of the catalog's tree by its path ("Printers > Laser", names ignoring case) or by its id. Refused when the
     // user may not read it or it is not in the catalog's tree, with the same words, so an answer tells nothing about
-    // categories the user may not read.
-    public virtual async Task<CatalogTreeNode> FindAsync(ClaimsPrincipal user, Catalog catalog, string pathOrId, string responseGroup)
+    // categories the user may not read. isApprovedRun: the answer is kept for the requester, so a refusal names no id.
+    public virtual async Task<CatalogTreeNode> FindAsync(ClaimsPrincipal user, Catalog catalog, string pathOrId, string responseGroup, bool isApprovedRun = false)
     {
         if (string.IsNullOrWhiteSpace(pathOrId))
         {
@@ -136,7 +136,7 @@ public class CatalogTree(
             }
         }
 
-        return await FindByPathAsync(user, catalog, value, responseGroup)
+        return await FindByPathAsync(user, catalog, value, responseGroup, isApprovedRun)
             ?? throw new McpException($"Category '{pathOrId}' was not found. Give its path as customers browse the catalog, such as " +
                 "'Printers > Laser', or its id.");
     }
@@ -168,8 +168,8 @@ public class CatalogTree(
     }
 
     // Walks the path from the catalog's root, one level at a time. A name that two categories of a level share is refused
-    // with their ids.
-    protected virtual async Task<CatalogTreeNode> FindByPathAsync(ClaimsPrincipal user, Catalog catalog, string path, string responseGroup)
+    // with their ids; in an approved run, read with the approver's access, with their count.
+    protected virtual async Task<CatalogTreeNode> FindByPathAsync(ClaimsPrincipal user, Catalog catalog, string path, string responseGroup, bool isApprovedRun)
     {
         var names = path.Split('>', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         CatalogTreeNode node = null;
@@ -182,7 +182,7 @@ public class CatalogTree(
             if (matches.Count > 1)
             {
                 throw new McpException($"'{string.Join(PathSeparator, names)}' names {matches.Count} categories: give the id of one of " +
-                    $"{string.Join(", ", matches.Select(x => x.Category.Id))}.");
+                    (isApprovedRun ? "them." : $"{string.Join(", ", matches.Select(x => x.Category.Id))}."));
             }
 
             node = matches.FirstOrDefault();

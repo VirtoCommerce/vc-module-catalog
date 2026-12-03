@@ -192,7 +192,7 @@ public class CatalogChangePlanner(
     protected virtual async Task<CatalogPlannedChange> PlanLinkAsync(CatalogChangePlan plan, int number, CatalogDraftCategory into, CatalogLinkRequest request)
     {
         var draft = plan.Draft;
-        var source = await linkPlanner.ResolveAsync(draft.User, request);
+        var source = await linkPlanner.ResolveAsync(draft.User, request, draft.IsApprovedRun);
         var place = draftTree.Describe(draft, into);
 
         if (await linkPlanner.IsLinkedAsync(draft, into, source))
@@ -221,7 +221,7 @@ public class CatalogChangePlanner(
     {
         var draft = plan.Draft;
         var from = await FindCategoryOrRootAsync(draft, request.From);
-        var source = await linkPlanner.ResolveAsync(draft.User, request);
+        var source = await linkPlanner.ResolveAsync(draft.User, request, draft.IsApprovedRun);
         var place = draftTree.Describe(draft, from);
         var key = linkPlanner.GetLinkKey(from, source);
 
@@ -711,7 +711,7 @@ public class CatalogChangePlanner(
             .Where(x => !string.IsNullOrEmpty(x.CategoryId) && x.Name.EqualsIgnoreCase(name)))
         {
             var owner = await draftTree.FindByIdAsync(draft, saved.CategoryId);
-            var property = owner == null ? null : (await draftTree.GetPropertiesAsync(owner)).FirstOrDefault(x => x.Id == saved.Id);
+            var property = owner == null ? null : (await draftTree.GetPropertiesAsync(owner)).FirstOrDefault(x => x.Id.EqualsIgnoreCase(saved.Id));
 
             if (property != null)
             {
@@ -915,7 +915,7 @@ public class CatalogChangePlanner(
         }
 
         var sameName = (await propertyService.GetAllCatalogPropertiesAsync(draft.Catalog.Id))
-            .Where(x => x.Id != property.Id && x.Name.EqualsIgnoreCase(property.Name))
+            .Where(x => !x.Id.EqualsIgnoreCase(property.Id) && x.Name.EqualsIgnoreCase(property.Name))
             .Where(x => onItems ? x.Type is PropertyType.Product or PropertyType.Variation : x.Type == property.Type)
             .ToList();
 
@@ -1323,7 +1323,12 @@ public class CatalogChangePlanner(
 
     protected virtual McpFieldChange CreateRow(string field, object from, object to)
     {
-        return new McpFieldChange { Field = field, From = from, To = to };
+        var row = AbstractTypeFactory<McpFieldChange>.TryCreateInstance();
+        row.Field = field;
+        row.From = from;
+        row.To = to;
+
+        return row;
     }
 
     // An error of a change refuses the call; the planning goes on, so the refusal names every error at once.

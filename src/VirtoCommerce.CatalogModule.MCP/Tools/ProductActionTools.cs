@@ -139,7 +139,7 @@ public class ProductActionTools(
         return await jobDispatcher.EnqueueAsync<ProductActionJob>(context, payload, request);
     }
 
-    // The arguments, checked before anything is read; the mode in lower case.
+    // The arguments, checked after the store and before any product is read; the mode in lower case.
     protected virtual string CheckArguments(string action, string mode, string[] skus, int? expectedCount)
     {
         if (action == ProductActions.TakeOffSale)

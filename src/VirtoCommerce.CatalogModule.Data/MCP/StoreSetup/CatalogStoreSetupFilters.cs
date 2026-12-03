@@ -326,6 +326,7 @@ public class CatalogStoreSetupFilters(
         var converter = GetConverter();
         var row = current
             .Select(converter.ToRow)
+            .Where(x => x != null)
             .FirstOrDefault(x => x.Type == type && x.Name.EqualsIgnoreCase(name));
 
         if (row == null)
@@ -370,7 +371,8 @@ public class CatalogStoreSetupFilters(
         }
     }
 
-    // The filters as the section takes them, in their order, without the filters per language.
+    // The filters as the section takes them, in their order, without the filters per language. A filter the converter
+    // makes no row of, of a kind it does not know, is left out, as the back office's API leaves it out.
     protected virtual IList<CatalogStoreSetupFilter> Describe(IList<IBrowseFilter> filters, IList<Property> properties)
     {
         var converter = GetConverter();
@@ -378,6 +380,7 @@ public class CatalogStoreSetupFilters(
         return filters
             .Where(x => !IsLanguageFilter(x, filters, properties))
             .Select(converter.ToRow)
+            .Where(x => x != null)
             .Select(ToSectionFilter)
             .ToList();
     }
@@ -393,8 +396,8 @@ public class CatalogStoreSetupFilters(
         }
 
         return filters.Any(x =>
-            filter.Key.StartsWith($"{x.Key}_", StringComparison.Ordinal) &&
-            properties.FirstOrDefault(p => p.Name == x.Key) is { Multilanguage: true, Dictionary: false });
+            filter.Key.StartsWith($"{x.Key}_", StringComparison.OrdinalIgnoreCase) &&
+            properties.FirstOrDefault(p => p.Name.EqualsIgnoreCase(x.Key)) is { Multilanguage: true, Dictionary: false });
     }
 
     protected virtual CatalogStoreSetupFilter ToSectionFilter(AggregationProperty row)

@@ -93,7 +93,7 @@ public class ProductRowReader(IProductSetupService setupService)
             var path = ex.Path?.TrimStart('$', '.');
             var unknown = GetUnmappedField(ex.Message);
             // The path of an unknown field may end with its name already.
-            var parts = unknown == null || path?.EndsWith(unknown, StringComparison.Ordinal) == true ? new[] { sectionName, path } : [sectionName, path, unknown];
+            string[] parts = unknown == null || path?.EndsWith(unknown, StringComparison.Ordinal) == true ? [sectionName, path] : [sectionName, path, unknown];
             var field = string.Join(".", parts.Where(x => !string.IsNullOrEmpty(x)));
             var refusal = unknown != null ? $"'{field}' is not a field of a product row." : $"'{field}' has a value of the wrong type.";
             var shape = GetSectionShape(sectionName, type);

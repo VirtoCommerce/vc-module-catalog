@@ -16,7 +16,6 @@ using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
-using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.Platform.Core.Common;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
 
@@ -176,7 +175,7 @@ public class CatalogStructureTools(
     protected virtual async Task<(CatalogTreeWalk Walk, Dictionary<string, IList<Category>> Links)> WalkOwnCategoriesAsync(
         ClaimsPrincipal user, Catalog catalog, CatalogTreeNode start, int levels, string responseGroup)
     {
-        var walk = new CatalogTreeWalk();
+        var walk = AbstractTypeFactory<CatalogTreeWalk>.TryCreateInstance();
         var linksByParent = new Dictionary<string, IList<Category>>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var level = new List<CatalogTreeNode> { start };
@@ -227,8 +226,9 @@ public class CatalogStructureTools(
             cut |= result.TotalCount > result.Results.Count;
         }
 
+        // Each search says what it left out; together the searches may find more links than an answer lists.
+        cut |= found.Count > MaxProductLinks;
         found = found.Take(MaxProductLinks).ToList();
-        cut |= found.Count >= MaxProductLinks;
 
         var productIds = found.Select(x => x.ListEntryId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var products = productIds.Count == 0 ? [] : await itemService.GetAsync(productIds, ItemResponseGroup.ItemInfo.ToString());
@@ -357,7 +357,7 @@ public class CatalogStructureTools(
     {
         var result = new Dictionary<string, (IList<string> Values, int Total)>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var property in properties.Where(x => x.Dictionary && x.Id != null).DistinctBy(x => x.Id))
+        foreach (var property in properties.Where(x => x.Dictionary && x.Id != null).DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
         {
             var criteria = AbstractTypeFactory<PropertyDictionaryItemSearchCriteria>.TryCreateInstance();
             criteria.PropertyIds = [property.Id];

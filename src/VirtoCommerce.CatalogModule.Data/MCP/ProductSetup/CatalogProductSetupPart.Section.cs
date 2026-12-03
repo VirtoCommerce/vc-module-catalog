@@ -73,7 +73,14 @@ public partial class CatalogProductSetupPart
             var request = AbstractTypeFactory<ListEntriesMoveRequest>.TryCreateInstance();
             request.Catalog = group.First().Category.CatalogId;
             request.Category = group.Key;
-            request.ListEntries = group.Select(x => (ListEntryBase)new ProductListEntry { Id = x.Product.Id, Type = ProductListEntry.TypeName }).ToList();
+            request.ListEntries = group.Select(x =>
+            {
+                var entry = AbstractTypeFactory<ProductListEntry>.TryCreateInstance();
+                entry.Id = x.Product.Id;
+                entry.Type = ProductListEntry.TypeName;
+
+                return (ListEntryBase)entry;
+            }).ToList();
 
             await productMover.ConfirmMoveAsync(await productMover.PrepareMoveAsync(request));
         }
@@ -392,7 +399,10 @@ public partial class CatalogProductSetupPart
                 continue;
             }
 
-            var image = current.FirstOrDefault(x => x.Url.EqualsIgnoreCase(path)) ?? AbstractTypeFactory<Image>.TryCreateInstance();
+            // A linked image is matched by the path the save stores: ItemService gives Url as an absolute address and keeps the
+            // path in RelativeUrl.
+            var image = current.FirstOrDefault(x => (string.IsNullOrEmpty(x.RelativeUrl) ? x.Url : x.RelativeUrl).EqualsIgnoreCase(path)) ??
+                AbstractTypeFactory<Image>.TryCreateInstance();
             image.Url = path;
             image.RelativeUrl = path;
             image.Name = names[i];
@@ -427,8 +437,9 @@ public partial class CatalogProductSetupPart
 
         var criteria = AbstractTypeFactory<PropertyDictionaryItemSearchCriteria>.TryCreateInstance();
         criteria.PropertyIds = propertyIds;
-        criteria.Take = int.MaxValue;
-        var items = (await dictionaryItemSearchService.SearchAsync(criteria, clone: false)).Results;
+        // Every value, in pages of 1,000, without copies: the values are matched, never changed.
+        criteria.Take = 1000;
+        var items = await dictionaryItemSearchService.SearchAllNoCloneAsync(criteria);
 
         return items
             .GroupBy(x => x.PropertyId, StringComparer.OrdinalIgnoreCase)

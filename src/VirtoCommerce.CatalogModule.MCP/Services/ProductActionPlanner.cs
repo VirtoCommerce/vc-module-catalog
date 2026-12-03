@@ -7,6 +7,7 @@ using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.MCP.Jobs;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
@@ -265,7 +266,9 @@ public class ProductActionPlanner(
     }
 
     // A product goes on sale only when nothing else keeps it from being bought: the check runs on the product as the plan
-    // leaves it, active and buyable.
+    // leaves it, active and buyable. It checks the products a batch at a time, as the job does: the check reads them in the
+    // search index in one request, and a search provider returns at most so many documents a request (Azure AI Search and
+    // Algolia 1,000).
     protected virtual async Task CheckSaleAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows, bool isApprovedRun)
     {
         if (rows.Count == 0)
@@ -273,7 +276,13 @@ public class ProductActionPlanner(
             return;
         }
 
-        var findings = await setupService.CheckAsync(view.Store, rows.Select(x => x.Product).ToList());
+        var findings = new List<McpFinding>();
+
+        foreach (var batch in rows.Chunk(ProductActionJob.BatchSize))
+        {
+            findings.AddRange(await setupService.CheckAsync(view.Store, batch.Select(x => x.Product).ToList()));
+        }
+
         var findingsByProduct = findings.ToLookup(x => x.ObjectId, StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in rows)

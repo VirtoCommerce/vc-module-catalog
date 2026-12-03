@@ -39,7 +39,6 @@ using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.SearchModule.Core.Model;
 using VirtoCommerce.SearchModule.Core.Services;
-using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Model.Search;
 using VirtoCommerce.StoreModule.Core.Services;
 using Xunit;
@@ -426,6 +425,11 @@ public static class CatalogToolsTestContext
             .Setup(x => x.SaveChangesAsync(It.IsAny<IList<PropertyDictionaryItem>>()))
             .Returns((IList<PropertyDictionaryItem> items) =>
             {
+                if (items.Any(x => data.FailingSaves.Contains(x.Alias)))
+                {
+                    throw new InvalidOperationException("The database is not reachable.");
+                }
+
                 foreach (var item in items)
                 {
                     item.Id ??= $"saved-{Guid.NewGuid():N}";

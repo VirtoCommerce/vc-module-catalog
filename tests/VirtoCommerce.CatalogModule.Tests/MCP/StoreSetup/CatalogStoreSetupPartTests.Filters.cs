@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
+using Moq;
 using VirtoCommerce.CatalogModule.Core.MCP.StoreSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Search;
@@ -67,6 +68,33 @@ public partial class CatalogStoreSetupPartTests
 
         //Assert
         Assert.Equal(keys, state.Filters.Select(x => x.Property));
+    }
+
+    // A filter the converter makes no row of, such as one of a kind a solution adds, is left out, as the back office's API
+    // leaves it out: the state shows the other filters, and a plan compares the other filters.
+    [Fact]
+    public async Task AFilterTheConverterMakesNoRowOf_IsLeftOut()
+    {
+        //Arrange
+        AddEuCatalog();
+        AddProperties();
+        var browseFilterService = new Mock<IBrowseFilterService>();
+        browseFilterService
+            .Setup(x => x.GetStoreAggregationsAsync(It.IsAny<string>()))
+            .ReturnsAsync(new List<IBrowseFilter> { new AttributeFilter { Key = "Brand", FacetSize = 25 }, new OwnKindFilter { Key = "Rating", Order = 1 } });
+        var part = CreatePart(CreateStoreFilters(browseFilterService.Object));
+
+        //Act
+        var state = (CatalogStoreSetupSection)await part.GetStateAsync(CreateStore());
+        var plan = (CatalogStoreSetupPlan)await part.PlanAsync(CreateContext(CreateStore()), new CatalogStoreSetupSection
+        {
+            Filters = [new CatalogStoreSetupFilter { Property = "Brand" }, new CatalogStoreSetupFilter { Property = "Color" }],
+        });
+
+        //Assert
+        Assert.Equal(["Brand"], state.Filters.Select(x => x.Property));
+        Assert.Empty(plan.Errors);
+        Assert.Equal("""[{"type":"value","property":"Brand","size":25}]""", ToJson(Assert.Single(plan.Changes).From));
     }
 
     [Fact]
@@ -814,5 +842,18 @@ public partial class CatalogStoreSetupPartTests
     private static string ToJson(object value)
     {
         return JsonSerializer.Serialize(value, McpSerialization.Options);
+    }
+
+    // A filter of a kind a solution adds, which the converter makes no row of.
+    private sealed class OwnKindFilter : IBrowseFilter
+    {
+        public string Key { get; init; }
+
+        public int Order { get; init; }
+
+        public IList<IBrowseFilterValue> GetValues()
+        {
+            return [];
+        }
     }
 }

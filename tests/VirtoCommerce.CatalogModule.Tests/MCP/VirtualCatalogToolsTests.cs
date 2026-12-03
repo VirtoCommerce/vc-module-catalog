@@ -306,6 +306,39 @@ public class VirtualCatalogToolsTests
         Assert.Contains("2 catalogs are named 'Office X': give the id of one of catalog-x, catalog-x2.", result.Error);
     }
 
+    // A name that several catalogs or categories share is refused: the dry run gives their ids; the approved run's answer is
+    // kept for the requester, and the approver may read catalogs the requester may not, so it counts them.
+    [Fact]
+    public async Task Apply_Approved_ANameSeveralShare_IsRefusedWithTheirCountOnly()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Catalogs.Add(new Catalog { Id = "catalog-x2", Name = "Office X", Languages = [new CatalogLanguage { LanguageCode = "en-US", IsDefault = true }] });
+        data.Categories.Add(new Category { Id = "x-printers-2", Code = "printers-2", Name = "Printers", CatalogId = CatalogX, IsActive = true });
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = "x-printers-2", ListEntryType = nameof(Category), CatalogId = CatalogV, CategoryId = OfficeV });
+        await using var harness = CreateHarness(data);
+        var changes = new object[]
+        {
+            new { add_link = new { category = "Printers", catalog = "Office X" } },
+            new { add_link = new { category = "Printers", catalog = CatalogX } },
+            new { add_link = new { into = "Office > Printers", category = LaserX } },
+        };
+
+        // Act
+        var dryRun = await RunAsync(harness, VirtualBuilder(), Apply, new { catalog_id = CatalogV, changes }, dryRun: true);
+        var approved = await RunAsync(harness, VirtualBuilder(), Apply, new { catalog_id = CatalogV, changes }, dryRun: false);
+
+        // Assert
+        Assert.Contains("2 catalogs are named 'Office X': give the id of one of catalog-x, catalog-x2.", dryRun.Error);
+        Assert.Contains("'Printers' names 2 categories: give the id of one of x-printers, x-printers-2.", dryRun.Error);
+        Assert.Contains("'Office > Printers' names 2 categories: give the id of one of x-printers, x-printers-2.", dryRun.Error);
+        Assert.Contains("change 1 (add_link): 2 catalogs are named 'Office X': give the id of one of them.", approved.Error);
+        Assert.Contains("change 2 (add_link): 'Printers' names 2 categories: give the id of one of them.", approved.Error);
+        Assert.Contains("change 3 (add_link): 'Office > Printers' names 2 categories: give the id of one of them.", approved.Error);
+        Assert.DoesNotContain("x-printers", approved.Error);
+        Assert.DoesNotContain("catalog-x", approved.Error);
+    }
+
     // The links are saved after the catalog and its categories: a failure among them leaves the catalog, which the answer names
     // with its id, so the rest is sent with apply_virtual_catalog_changes.
     [Fact]
@@ -389,6 +422,24 @@ public class VirtualCatalogToolsTests
         // Assert
         Assert.Contains("Catalog 'Office X' exists already, with id catalog-x: the new virtual catalog has the same name, and the same call repeated makes " +
             "another one.", GetWarnings(result.EnsureSucceeded().Json));
+    }
+
+    // The approved run's answer is kept for the requester, and the approver may read catalogs the requester may not: it names
+    // no catalog of the same name. The dry run warns.
+    [Fact]
+    public async Task Create_Approved_NamesNoCatalogOfTheSameName()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        var arguments = new { name = "office x", links = new object[] { new { category = LaserX } } };
+
+        // Act
+        var dryRun = await RunAsync(harness, VirtualBuilder(), Create, arguments, dryRun: true);
+        var approved = await RunAsync(harness, VirtualBuilder(), Create, arguments, dryRun: false);
+
+        // Assert
+        Assert.Contains(GetWarnings(dryRun.EnsureSucceeded().Json), x => x.StartsWith("Catalog 'Office X' exists already", System.StringComparison.Ordinal));
+        Assert.DoesNotContain(GetWarnings(approved.EnsureSucceeded().Json), x => x.Contains("exists already", System.StringComparison.Ordinal));
     }
 
     // A link added to an own category, and one taken out of it: the preview counts the products each brings in or takes out.
@@ -513,6 +564,28 @@ public class VirtualCatalogToolsTests
         // Assert
         Assert.Contains("category 'Printers > Laser' of catalog 'Office X' is linked into catalog 'Virtual V' by this call: leave it out of add_link instead.",
             result.Error);
+    }
+
+    // A link the save does not find as the change names it, such as one saved through the API without its catalog's id, is
+    // not answered as removed: the change fails, and nothing is saved.
+    [Fact]
+    public async Task Apply_ALinkTheSaveDoesNotFind_IsNotAnsweredAsRemoved()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = LaserX, ListEntryType = nameof(Category), CategoryId = OfficeV });
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await RunAsync(harness, VirtualBuilder(), Apply,
+            new { catalog_id = CatalogV, changes = new object[] { new { remove_link = new { from = "Office", category = LaserX } } } }, dryRun: false);
+
+        // Assert
+        Assert.False(result.Succeeded);
+        Assert.Contains("Failed: change 1 (remove_link category 'Printers > Laser' of catalog 'Office X' out of category 'Office'): change 1 (remove_link " +
+            "category 'Printers > Laser' of catalog 'Office X' out of category 'Office'): the link was not found, so it was not removed.", result.Error);
+        Assert.Empty(data.Writes);
+        Assert.Contains(data.CategoryLinks, x => x.ListEntryId == LaserX && x.CategoryId == OfficeV);
     }
 
     // A physical catalog is changed with the physical catalog tools, and they take no link.

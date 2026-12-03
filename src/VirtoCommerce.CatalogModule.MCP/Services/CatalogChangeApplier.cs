@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.ListEntry;
 using VirtoCommerce.CatalogModule.Core.Services;
@@ -14,14 +16,16 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // Applies a plan in order, as the back office saves the same changes: a catalog through ICatalogService, categories through
 // ICategoryService and the mover that REST's move uses, properties through IPropertyService, dictionary values through their
 // service, links with the linked categories and products, as the links API saves them. Consecutive additions are saved
-// together; a failure stops the rest, and nothing is rolled back.
+// together; a failure stops the rest, and nothing is rolled back. A failure is logged; the answer says what failed in the
+// applier's own words (McpException), never in an exception's text.
 public class CatalogChangeApplier(
     ICatalogService catalogService,
     ICategoryService categoryService,
     IItemService itemService,
     IPropertyService propertyService,
     IPropertyDictionaryItemService dictionaryItemService,
-    ListEntryMover<Category> categoryMover)
+    ListEntryMover<Category> categoryMover,
+    ILogger<CatalogChangeApplier> logger)
 {
     public virtual async Task<CatalogChangeApplyResult> ApplyAsync(CatalogChangePlan plan)
     {
@@ -38,9 +42,11 @@ public class CatalogChangeApplier(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                logger.LogError(ex, "A change of the catalog {CatalogId} failed: {Change}", plan.Draft.Catalog.Id, batch[0].Label);
+
                 // A batch is one save: it fails as a whole.
                 result.Failed = batch[0];
-                result.Error = batch.Count == 1 ? ex.Message : $"{ex.Message} The {batch.Count} changes saved with it were not applied either.";
+                result.Error = GetError(ex, batch);
                 result.NotApplied = plan.Changes.Skip(start + 1).ToList();
 
                 return result;
@@ -51,6 +57,21 @@ public class CatalogChangeApplier(
         }
 
         return result;
+    }
+
+    // The answer never carries an exception's text: it may hold a third party's trace or a secret. The applier's own
+    // refusals (McpException) say what was not found, or what was saved before the failure. The other changes of the batch
+    // were not saved either.
+    protected virtual string GetError(Exception ex, IList<CatalogPlannedChange> batch)
+    {
+        var error = ex is McpException ? ex.Message : "It could not be applied; the platform log has the details.";
+
+        return (batch.Count - 1) switch
+        {
+            0 => error,
+            1 => $"{error} The change saved with it was not applied either.",
+            var others => $"{error} The {others} changes saved with it were not applied either.",
+        };
     }
 
     // Consecutive additions of categories, each after its parent's save, of properties, or consecutive changes of links; any
@@ -129,7 +150,7 @@ public class CatalogChangeApplier(
 
             if (entry == null)
             {
-                throw new InvalidOperationException($"{change.Label}: what it links was not found: it was removed meanwhile.");
+                throw new McpException($"{change.Label}: what it links was not found: it was removed meanwhile.");
             }
 
             var link = AbstractTypeFactory<CategoryLink>.TryCreateInstance();
@@ -141,9 +162,11 @@ public class CatalogChangeApplier(
             {
                 entry.Links.Add(link);
             }
-            else if (!add)
+            else if (!add && !entry.Links.Remove(link))
             {
-                entry.Links.Remove(link);
+                // Not among the links as the change names it: removed meanwhile, or saved through the API without its
+                // catalog's id. Nothing is saved, so no removal is answered as applied.
+                throw new McpException($"{change.Label}: the link was not found, so it was not removed.");
             }
         }
 
@@ -193,7 +216,7 @@ public class CatalogChangeApplier(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new InvalidOperationException($"{savedBefore}: {ex.Message}", ex);
+            throw new McpException($"{savedBefore}; the platform log has the details.", ex);
         }
     }
 
@@ -201,7 +224,7 @@ public class CatalogChangeApplier(
     protected virtual async Task RenameCategoryAsync(CatalogPlannedChange change)
     {
         var category = (await categoryService.GetAsync([change.Category.Category.Id])).FirstOrDefault()
-            ?? throw new InvalidOperationException($"{change.Label} was not found: it was removed meanwhile.");
+            ?? throw new McpException($"{change.Label} was not found: it was removed meanwhile.");
 
         category.Name = change.Name;
         await categoryService.SaveChangesAsync([category]);
@@ -211,7 +234,7 @@ public class CatalogChangeApplier(
     protected virtual async Task MoveCategoryAsync(CatalogPlannedChange change)
     {
         var category = (await categoryService.GetAsync([change.Category.Category.Id], $"{CategoryResponseGroup.Info},{CategoryResponseGroup.WithOutlines}")).FirstOrDefault()
-            ?? throw new InvalidOperationException($"{change.Label} was not found: it was removed meanwhile.");
+            ?? throw new McpException($"{change.Label} was not found: it was removed meanwhile.");
 
         var entry = AbstractTypeFactory<CategoryListEntry>.TryCreateInstance();
         entry.FromModel(category);
@@ -231,7 +254,7 @@ public class CatalogChangeApplier(
         if (change.PropertyChanged)
         {
             var property = (await propertyService.GetByIdsAsync([change.Property.Id])).FirstOrDefault()
-                ?? throw new InvalidOperationException($"{change.Label} was not found: it was removed meanwhile.");
+                ?? throw new McpException($"{change.Label} was not found: it was removed meanwhile.");
 
             property.DisplayNames = change.Property.DisplayNames;
             property.Required = change.Property.Required;
@@ -259,7 +282,7 @@ public class CatalogChangeApplier(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                throw new InvalidOperationException($"{savedBefore}: {ex.Message}", ex);
+                throw new McpException($"{savedBefore}; the platform log has the details.", ex);
             }
         }
     }

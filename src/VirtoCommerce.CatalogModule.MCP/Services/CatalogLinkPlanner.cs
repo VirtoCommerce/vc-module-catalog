@@ -27,8 +27,9 @@ public class CatalogLinkPlanner(
     IProductSearchService productSearchService,
     ILinkSearchService linkSearchService)
 {
-    // The category or product a link request names, in a physical catalog the user may read.
-    public virtual async Task<CatalogLinkSource> ResolveAsync(ClaimsPrincipal user, CatalogLinkRequest request)
+    // The category or product a link request names, in a physical catalog the user may read. isApprovedRun: the answer is
+    // kept for the requester, so a refusal names no id.
+    public virtual async Task<CatalogLinkSource> ResolveAsync(ClaimsPrincipal user, CatalogLinkRequest request, bool isApprovedRun = false)
     {
         var category = request?.Category?.Trim();
         var sku = request?.Sku?.Trim();
@@ -40,8 +41,8 @@ public class CatalogLinkPlanner(
         }
 
         return string.IsNullOrEmpty(sku)
-            ? await ResolveCategoryAsync(user, category, request.Catalog?.Trim())
-            : await ResolveProductAsync(user, sku, request.Catalog?.Trim());
+            ? await ResolveCategoryAsync(user, category, request.Catalog?.Trim(), isApprovedRun)
+            : await ResolveProductAsync(user, sku, request.Catalog?.Trim(), isApprovedRun);
     }
 
     // Whether the object is linked into the target after the changes the call planned so far.
@@ -93,8 +94,9 @@ public class CatalogLinkPlanner(
         return $"{(target.IsRoot ? string.Empty : target.Key)}|{source.ObjectType}|{source.ObjectId}";
     }
 
-    // A physical catalog by its id or its name, among the catalogs the user may read.
-    public virtual async Task<Catalog> FindCatalogAsync(ClaimsPrincipal user, string idOrName)
+    // A physical catalog by its id or its name, among the catalogs the user may read. A name that several catalogs share is
+    // refused with their ids; in an approved run, read with the approver's access, with their count.
+    public virtual async Task<Catalog> FindCatalogAsync(ClaimsPrincipal user, string idOrName, bool isApprovedRun = false)
     {
         if (string.IsNullOrWhiteSpace(idOrName))
         {
@@ -119,7 +121,8 @@ public class CatalogLinkPlanner(
 
             if (named.Count > 1)
             {
-                throw new McpException($"{named.Count} catalogs are named '{value}': give the id of one of {string.Join(", ", named.Select(x => x.Id))}.");
+                throw new McpException($"{named.Count} catalogs are named '{value}': give the id of one of " +
+                    (isApprovedRun ? "them." : $"{string.Join(", ", named.Select(x => x.Id))}."));
             }
 
             catalog = named.FirstOrDefault()
@@ -137,7 +140,7 @@ public class CatalogLinkPlanner(
     }
 
     // A category by its id, by its path in the catalog, or by a path that starts with its catalog: "MFD > Inkjet Printers".
-    protected virtual async Task<CatalogLinkSource> ResolveCategoryAsync(ClaimsPrincipal user, string category, string catalogIdOrName)
+    protected virtual async Task<CatalogLinkSource> ResolveCategoryAsync(ClaimsPrincipal user, string category, string catalogIdOrName, bool isApprovedRun)
     {
         Category found = null;
 
@@ -169,8 +172,8 @@ public class CatalogLinkPlanner(
 
             // The catalog is one the user may read: its categories too, as catalog:categories:read falls back to catalog:read. A
             // path that names none is refused with the words of an unknown category.
-            var catalog = await FindCatalogAsync(user, catalogIdOrName);
-            found = (await tree.FindAsync(user, catalog, path, $"{CategoryResponseGroup.Info},{CategoryResponseGroup.WithOutlines}")).Category;
+            var catalog = await FindCatalogAsync(user, catalogIdOrName, isApprovedRun);
+            found = (await tree.FindAsync(user, catalog, path, $"{CategoryResponseGroup.Info},{CategoryResponseGroup.WithOutlines}", isApprovedRun)).Category;
         }
 
         var own = await catalogService.GetNoCloneAsync(found.CatalogId);
@@ -190,14 +193,14 @@ public class CatalogLinkPlanner(
     }
 
     // A product by its SKU in a physical catalog: a SKU is unique there only.
-    protected virtual async Task<CatalogLinkSource> ResolveProductAsync(ClaimsPrincipal user, string sku, string catalogIdOrName)
+    protected virtual async Task<CatalogLinkSource> ResolveProductAsync(ClaimsPrincipal user, string sku, string catalogIdOrName, bool isApprovedRun)
     {
         if (string.IsNullOrEmpty(catalogIdOrName))
         {
             throw new McpException($"The link of SKU '{sku}' needs catalog: the id or name of the product's catalog, as a SKU is unique in its catalog only.");
         }
 
-        var catalog = await FindCatalogAsync(user, catalogIdOrName);
+        var catalog = await FindCatalogAsync(user, catalogIdOrName, isApprovedRun);
         var criteria = AbstractTypeFactory<ProductSearchCriteria>.TryCreateInstance();
         criteria.CatalogIds = [catalog.Id];
         criteria.Skus = [sku];

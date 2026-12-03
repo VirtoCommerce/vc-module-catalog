@@ -179,9 +179,11 @@ public class CatalogRemovalCounter(
         return new RangeFilter { FieldName = field, Values = [atOrAbove, below] };
     }
 
+    // Counts by key; a row without a key is not counted: a link saved through the API may have no target catalog id.
     protected virtual async Task<IDictionary<string, int>> CountByAsync(IQueryable<string> keys)
     {
         var counts = await keys
+            .Where(x => x != null)
             .GroupBy(x => x)
             .Select(x => new { x.Key, Count = x.Count() })
             .ToListAsync();
