@@ -95,16 +95,9 @@ public class CatalogTree(
                 walk.LinksLeftOut |= linksLeftOut;
                 walk.Cut |= cut;
 
-                foreach (var child in children.Where(x => seen.Add(x.Category.Id)))
+                if (!AddToWalk(walk, children, seen, next, maxCount))
                 {
-                    if (walk.Nodes.Count >= maxCount)
-                    {
-                        walk.Cut = true;
-                        return walk;
-                    }
-
-                    walk.Nodes.Add(child);
-                    next.Add(child);
+                    return walk;
                 }
             }
 
@@ -113,6 +106,25 @@ public class CatalogTree(
         }
 
         return walk;
+    }
+
+    // Adds the children the walk has not seen to it and to the next level, while it holds fewer than maxCount nodes: false
+    // when it is full, which cuts it.
+    protected virtual bool AddToWalk(CatalogTreeWalk walk, IEnumerable<CatalogTreeNode> children, ISet<string> seen, IList<CatalogTreeNode> next, int maxCount)
+    {
+        foreach (var child in children.Where(x => seen.Add(x.Category.Id)))
+        {
+            if (walk.Nodes.Count >= maxCount)
+            {
+                walk.Cut = true;
+                return false;
+            }
+
+            walk.Nodes.Add(child);
+            next.Add(child);
+        }
+
+        return true;
     }
 
     // A category of the catalog's tree by its path ("Printers > Laser", names ignoring case) or by its id. Refused when the

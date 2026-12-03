@@ -345,7 +345,7 @@ public class CatalogBrowseFiltersControllerTests
         var rows = GetRows(await CreateController().GetAggregationProperties(StoreId));
 
         //Assert
-        Assert.Equal(6, rows.Count);
+        Assert.Equal(6, rows.Length);
         Assert.All(rows, x => Assert.False(x.IsSelected));
     }
 
@@ -378,7 +378,7 @@ public class CatalogBrowseFiltersControllerTests
         return new AggregationProperty { Name = $"Price {currency}", Type = PriceRangeType, Currency = currency, IsSelected = true };
     }
 
-    private static IList<AggregationProperty> GetRows(ActionResult<AggregationProperty[]> result)
+    private static AggregationProperty[] GetRows(ActionResult<AggregationProperty[]> result)
     {
         return Assert.IsType<AggregationProperty[]>(Assert.IsType<OkObjectResult>(result.Result).Value);
     }

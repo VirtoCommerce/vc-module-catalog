@@ -9,6 +9,9 @@ namespace VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 // Catalog's way of writing the findings of a product (IProductSetupFindings).
 public class ProductSetupFindings : IProductSetupFindings
 {
+    // The items of a product's outline that are not categories: the catalog, first, and the product itself, last.
+    private const int NonCategoryItemCount = 2;
+
     public virtual McpFinding ForProduct(CatalogProduct product, string part, string id, string severity)
     {
         var finding = AbstractTypeFactory<McpFinding>.TryCreateInstance();
@@ -44,6 +47,6 @@ public class ProductSetupFindings : IProductSetupFindings
         }
 
         // The first item is the catalog and the last one the product itself.
-        return outline.Items.Skip(1).Take(outline.Items.Count - 2).Select(x => x.Name);
+        return outline.Items.Skip(1).Take(outline.Items.Count - NonCategoryItemCount).Select(x => x.Name);
     }
 }

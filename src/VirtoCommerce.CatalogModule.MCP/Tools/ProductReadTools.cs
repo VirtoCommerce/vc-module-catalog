@@ -166,7 +166,7 @@ public class ProductReadTools(
         }
 
         IList<CatalogProduct> products;
-        IList<string> notFound = null;
+        List<string> notFound = null;
         string window;
         int? nextSkip = null;
 

@@ -19,8 +19,12 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // store under catalog/uploads/{store}/{sku}/{file name} (ProductImagePaths, by which save_products finds them).
 public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, AbstractValidator<CatalogProduct> productValidator, ProductImagePaths paths)
 {
+    private const int BytesPerKilobyte = 1024;
+    private const int BytesPerMegabyte = BytesPerKilobyte * BytesPerKilobyte;
+
     // The largest image taken, decoded: 10 MB.
-    public const int MaxImageBytes = 10 * 1024 * 1024;
+    public const int MaxImageMegabytes = 10;
+    public const int MaxImageBytes = MaxImageMegabytes * BytesPerMegabyte;
 
     public const string Jpeg = "JPEG";
     public const string Png = "PNG";
@@ -38,6 +42,10 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
 
     private static readonly byte[] _jpegStart = [0xFF, 0xD8, 0xFF];
     private static readonly byte[] _pngStart = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    // A WebP file starts "RIFF", the file's size in 4 bytes, then "WEBP".
+    private const int WebPMarkStart = 8;
+    private const int WebPHeaderLength = 12;
 
     // Checks the image and keeps it. A file of the same name is replaced; with the same content it is left as it is.
     public virtual async Task<ProductImageUpload> UploadAsync(string storeId, string sku, string fileName, byte[] image)
@@ -99,7 +107,7 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
             return Gif;
         }
 
-        if (span.Length >= 12 && span.StartsWith("RIFF"u8) && span[8..12].SequenceEqual("WEBP"u8))
+        if (span.Length >= WebPHeaderLength && span.StartsWith("RIFF"u8) && span[WebPMarkStart..WebPHeaderLength].SequenceEqual("WEBP"u8))
         {
             return WebP;
         }
@@ -113,9 +121,9 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
         return bytes switch
         {
             1 => "1 byte",
-            < 1024 => $"{bytes} bytes",
-            < 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.#} KB"),
-            _ => string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024):0.#} MB"),
+            < BytesPerKilobyte => $"{bytes} bytes",
+            < BytesPerMegabyte => string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)BytesPerKilobyte:0.#} KB"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)BytesPerMegabyte:0.#} MB"),
         };
     }
 
@@ -155,7 +163,7 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
         if (bytes.Length > MaxImageBytes)
         {
             throw new McpException(string.Create(CultureInfo.InvariantCulture,
-                $"The image has {bytes.Length:N0} bytes ({FormatSize(bytes.Length)}); upload_product_image takes at most {MaxImageBytes:N0} (10 MB)."));
+                $"The image has {bytes.Length:N0} bytes ({FormatSize(bytes.Length)}); upload_product_image takes at most {MaxImageBytes:N0} ({MaxImageMegabytes} MB)."));
         }
 
         var extension = Path.GetExtension(name).TrimStart('.');

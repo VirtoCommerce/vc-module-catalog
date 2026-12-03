@@ -22,6 +22,9 @@ public class VirtualCatalogToolsTests
     private const string Create = "create_virtual_catalog";
     private const string Apply = "apply_virtual_catalog_changes";
 
+    // The languages of a new virtual catalog that the call names.
+    private static readonly string[] _english = ["en-US"];
+
     // A new category's code and SEO record are slugs, which need the code pages the platform registers at startup.
     static VirtualCatalogToolsTests()
     {
@@ -412,7 +415,7 @@ public class VirtualCatalogToolsTests
         var links = Enumerable.Range(0, 101).Select(_ => new { category = LaserX }).ToArray();
 
         // Act
-        var empty = await RunAsync(harness, VirtualBuilder(), Create, new { name = "Promo", languages = new[] { "en-US" } }, dryRun: true);
+        var empty = await RunAsync(harness, VirtualBuilder(), Create, new { name = "Promo", languages = _english }, dryRun: true);
         var tooMany = await RunAsync(harness, VirtualBuilder(), Create, new { name = "Promo", links }, dryRun: true);
 
         // Assert

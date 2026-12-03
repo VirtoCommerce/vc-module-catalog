@@ -263,9 +263,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
                 continue;
             }
 
-            var parent = bySku.TryGetValue(parentSku, out var parentRow)
-                ? parentRow.Product
-                : products.TryGetValue(parentSku, out var found) && found.Count == 1 ? found[0] : null;
+            var parent = FindParent(parentSku, bySku, products);
 
             if (parent == null)
             {
@@ -285,6 +283,18 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
                 row.Errors.Add($"SKU '{row.Sku}' is {(string.IsNullOrEmpty(row.Product.MainProductId) ? "a product" : "a variation of another product")}: its parent changes in the back office.");
             }
         }
+    }
+
+    // The parent a parent SKU names: a row of the call, else the one product of the store with the SKU; null when neither
+    // has it.
+    protected virtual CatalogProduct FindParent(string parentSku, IDictionary<string, ProductSetupRow> rowsBySku, IDictionary<string, IList<CatalogProduct>> products)
+    {
+        if (rowsBySku.TryGetValue(parentSku, out var parentRow))
+        {
+            return parentRow.Product;
+        }
+
+        return products.TryGetValue(parentSku, out var found) && found.Count == 1 ? found[0] : null;
     }
 
     protected virtual void ResolveNewVariation(ProductSetupRow row, CatalogProduct parent, string parentSku)

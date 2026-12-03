@@ -854,7 +854,7 @@ public partial class CatalogStoreSetupPartTests
         }
     }
 
-    private static IList<decimal> ParseBounds(string bounds)
+    private static List<decimal> ParseBounds(string bounds)
     {
         return bounds?.Split(',', System.StringSplitOptions.RemoveEmptyEntries).Select(x => decimal.Parse(x, CultureInfo.InvariantCulture)).ToList();
     }

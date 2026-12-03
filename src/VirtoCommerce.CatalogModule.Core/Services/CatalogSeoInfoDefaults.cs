@@ -28,21 +28,6 @@ public class CatalogSeoInfoDefaults
         catalog.SeoInfos = [seoInfo];
     }
 
-    // What the products API does to a product before saving it: trims its name, and gives a new product without an SEO
-    // record a default one. catalog: the product's catalog, or null when it was not found.
-    public virtual void PrepareProduct(CatalogProduct product, Catalog catalog, bool isNew)
-    {
-        if (!product.Name.IsNullOrEmpty())
-        {
-            product.Name = product.Name.Trim();
-        }
-
-        if (isNew)
-        {
-            EnsureSeoInfo(product, catalog);
-        }
-    }
-
     // A product without an SEO record gets one in its catalog's default language: the slug of its name. A name that gives
     // no slug gives no record.
     public virtual void EnsureSeoInfo(CatalogProduct product, Catalog catalog)
@@ -86,6 +71,21 @@ public class CatalogSeoInfoDefaults
         seoInfo.SemanticUrl = slug;
         seoInfo.PageTitle = category.Name.SoftTruncate(ModuleConstants.MaxSEOTitleLength);
         category.SeoInfos = [seoInfo];
+    }
+
+    // What the products API does to a product before saving it: trims its name, and gives a new product without an SEO
+    // record a default one. catalog: the product's catalog, or null when it was not found.
+    public virtual void PrepareProduct(CatalogProduct product, Catalog catalog, bool isNew)
+    {
+        if (!product.Name.IsNullOrEmpty())
+        {
+            product.Name = product.Name.Trim();
+        }
+
+        if (isNew)
+        {
+            EnsureSeoInfo(product, catalog);
+        }
     }
 
     // The slug of a product's default SEO record: the slug of its name.

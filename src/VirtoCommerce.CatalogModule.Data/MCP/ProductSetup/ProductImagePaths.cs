@@ -14,6 +14,9 @@ public partial class ProductImagePaths
     // The longest file name kept.
     public const int MaxFileNameLength = 200;
 
+    // The folder separators of a path: a name sent with a path keeps its last part.
+    private static readonly char[] _folderSeparators = ['/', '\\'];
+
     // The asset store path of an image uploaded for a SKU of a store.
     public virtual string GetAssetPath(string storeId, string sku, string fileName)
     {
@@ -30,7 +33,7 @@ public partial class ProductImagePaths
             return null;
         }
 
-        var name = fileName.Split('/', '\\')[^1];
+        var name = fileName.Split(_folderSeparators)[^1];
         var dot = name.LastIndexOf('.');
         var extension = dot < 0 ? string.Empty : $".{OtherCharacters().Replace(name[(dot + 1)..], "-")}";
         var stem = OtherCharacters().Replace(dot < 0 ? name : name[..dot], "-").Trim('-', '.');
@@ -57,7 +60,7 @@ public partial class ProductImagePaths
             var inside = position > 0 && position + rune.Utf16SequenceLength < value.Length;
             position += rune.Utf16SequenceLength;
 
-            if (rune.IsAscii && (char.IsAsciiLetterOrDigit((char)rune.Value) || rune.Value is '-' or '_' || (rune.Value == '.' && inside)))
+            if (IsKept(rune, inside))
             {
                 builder.Append((char)rune.Value);
                 continue;
@@ -70,6 +73,19 @@ public partial class ProductImagePaths
         }
 
         return builder.ToString();
+    }
+
+    // A character a folder name keeps as it is: a Latin letter or digit, '-', '_', or a '.' inside the name.
+    protected virtual bool IsKept(Rune rune, bool inside)
+    {
+        if (!rune.IsAscii)
+        {
+            return false;
+        }
+
+        var character = (char)rune.Value;
+
+        return char.IsAsciiLetterOrDigit(character) || character is '-' or '_' || (character == '.' && inside);
     }
 
     [GeneratedRegex("[^A-Za-z0-9_.-]+")]

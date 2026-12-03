@@ -22,6 +22,10 @@ public class CatalogSetupToolsTests
 {
     public const string IndexSentence = "The storefront shows it after the search index updates, usually within a minute.";
 
+    // Dictionary values of the tests: one value of "finish", and the values of "color", of which "broken" fails to save.
+    private static readonly string[] _satin = ["Satin"];
+    private static readonly string[] _colorValues = ["red", "broken"];
+
     // A new category's code and SEO record are slugs, which need the code pages the platform registers at startup.
     static CatalogSetupToolsTests()
     {
@@ -1022,7 +1026,7 @@ public class CatalogSetupToolsTests
             "catalog:metadata-property:edit"]);
 
         // Act
-        var result = await ApplyAsync(harness, user, CatalogX, new object[] { new { change_property = new { property = "finish", add_values = new[] { "Satin" } } } });
+        var result = await ApplyAsync(harness, user, CatalogX, new object[] { new { change_property = new { property = "finish", add_values = _satin } } });
 
         // Assert
         Assert.False(result.Succeeded);
@@ -1120,7 +1124,7 @@ public class CatalogSetupToolsTests
 
         // Act
         var result = await ApplyAsync(harness, CatalogBuilder(), CatalogX,
-            new object[] { new { add_property = new { category = "Printers", property = new { name = "color", values = new[] { "red", "broken" } } } } }, dryRun: false);
+            new object[] { new { add_property = new { category = "Printers", property = new { name = "color", values = _colorValues } } } }, dryRun: false);
 
         // Assert
         Assert.False(result.Succeeded);

@@ -35,6 +35,11 @@ public class ProductActionToolsTests
 
     private static readonly string[] Tools = [Delete, PutOnSale, TakeOffSale];
 
+    // SKUs the calls send: one of X, one of Y, and both.
+    private static readonly string[] SkuOfX = ["X-100"];
+    private static readonly string[] SkuOfY = ["LEAK-Y-100"];
+    private static readonly string[] SkusOfXAndY = ["X-100", "LEAK-Y-100"];
+
     // The role's catalog permissions, granted globally: catalog:update and catalog:delete, which the products API's
     // catalog:products:update and catalog:products:delete fall back to.
     private static ClaimsPrincipal ProductManager()
@@ -760,7 +765,7 @@ public class ProductActionToolsTests
         data.PendingChanges.Add(new McpPendingChange
         {
             Id = "change-1",
-            Arguments = JsonSerializer.Serialize(new { store_id = StoreX, mode = "hidden", skus = new[] { "X-100" }, expected_count = 1 }),
+            Arguments = JsonSerializer.Serialize(new { store_id = StoreX, mode = "hidden", skus = SkuOfX, expected_count = 1 }),
         });
         var payload = new ProductActionJobPayload
         {
@@ -916,9 +921,9 @@ public class ProductActionToolsTests
         await using var harness = CreateHarness(data);
 
         // Act
-        var refused = await CallApprovedChangeAsync(harness, ProductManager(), Delete, new { store_id = StoreV, skus = new[] { "LEAK-Y-100" }, expected_count = 1 },
+        var refused = await CallApprovedChangeAsync(harness, ProductManager(), Delete, new { store_id = StoreV, skus = SkuOfY, expected_count = 1 },
             RequesterId);
-        var queued = await CallApprovedChangeAsync(harness, ProductManager(), Delete, new { store_id = StoreV, skus = new[] { "X-100", "LEAK-Y-100" }, expected_count = 2 },
+        var queued = await CallApprovedChangeAsync(harness, ProductManager(), Delete, new { store_id = StoreV, skus = SkusOfXAndY, expected_count = 2 },
             RequesterId);
 
         // Assert

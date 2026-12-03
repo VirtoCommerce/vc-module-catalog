@@ -940,9 +940,9 @@ public class CatalogChangePlanner(
         {
             var owners = new List<string>();
 
-            foreach (var other in sameName)
+            foreach (var categoryId in sameName.Select(x => x.CategoryId))
             {
-                var owner = string.IsNullOrEmpty(other.CategoryId) ? draft.Root : await draftTree.FindByIdAsync(draft, other.CategoryId);
+                var owner = string.IsNullOrEmpty(categoryId) ? draft.Root : await draftTree.FindByIdAsync(draft, categoryId);
                 owners.Add(owner == null ? "another category of this catalog" : draftTree.Describe(draft, owner));
             }
 

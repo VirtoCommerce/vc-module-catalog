@@ -61,9 +61,9 @@ public class ProductSetupService(
         var catalogs = catalogIds.Count == 0 ? [] : await catalogService.GetAsync(catalogIds.ToList());
         result.Catalogs = catalogs.Where(x => !x.IsVirtual).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
-        foreach (var catalog in result.Catalogs)
+        foreach (var catalogId in result.Catalogs.Select(x => x.Id))
         {
-            result.LinkedFrom[catalog.Id] = await GetLinkingCatalogIdsAsync(catalog.Id);
+            result.LinkedFrom[catalogId] = await GetLinkingCatalogIdsAsync(catalogId);
         }
 
         return result;

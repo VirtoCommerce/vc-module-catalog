@@ -108,9 +108,12 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         // A new variation is filed with its parent: a row of the call, or a product of the store.
         if (row.IsNewProduct && !string.IsNullOrEmpty(row.Product.MainProductId))
         {
-            return rowsById.TryGetValue(row.Product.MainProductId, out var parentRow) && parentRow != row
-                ? GetPath(view, parentRow, rowsById, parents)
-                : parents.TryGetValue(row.Product.MainProductId, out var parent) ? categoryPaths.GetPath(parent, view.StoreCatalog?.Id, view.CategoryReadableCatalogIds) : null;
+            if (rowsById.TryGetValue(row.Product.MainProductId, out var parentRow) && parentRow != row)
+            {
+                return GetPath(view, parentRow, rowsById, parents);
+            }
+
+            return parents.TryGetValue(row.Product.MainProductId, out var parent) ? categoryPaths.GetPath(parent, view.StoreCatalog?.Id, view.CategoryReadableCatalogIds) : null;
         }
 
         return categoryPaths.GetPath(row.Product, view.StoreCatalog?.Id, view.CategoryReadableCatalogIds);

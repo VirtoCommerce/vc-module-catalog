@@ -33,7 +33,7 @@ public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProduct
         }
 
         var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
-        request.Filter = GetFilters(view, outline).Append(filter).Where(x => x != null).ToList().And();
+        request.Filter = GetFilters(view, outline).Append(filter).Where(x => x != null).And();
         request.Skip = 0;
         // One document, not none: the Elasticsearch provider of NEST counts past 10,000 only when a document is asked for.
         request.Take = 1;

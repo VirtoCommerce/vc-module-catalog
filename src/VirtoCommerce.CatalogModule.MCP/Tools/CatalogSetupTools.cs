@@ -299,26 +299,6 @@ public partial class CatalogSetupTools(
         return (T)Read(json, typeof(T), path, errors);
     }
 
-    // Each element read with Read<T> at its path, "categories[0]" and on; an element that cannot be read adds its error and
-    // is left out.
-    private List<T> ReadEach<T>(List<JsonElement> elements, string path, IList<string> errors)
-        where T : class
-    {
-        var result = new List<T>();
-
-        for (var i = 0; i < (elements?.Count ?? 0); i++)
-        {
-            var item = Read<T>(elements[i], $"{path}[{i}]", errors);
-
-            if (item != null)
-            {
-                result.Add(item);
-            }
-        }
-
-        return result;
-    }
-
     // One input object, read as InputJson reads it; a field it does not have, or a value of the wrong kind, is an error with
     // its path.
     protected virtual object Read(JsonElement json, Type type, string path, IList<string> errors)
@@ -342,6 +322,26 @@ public partial class CatalogSetupTools(
 
             return null;
         }
+    }
+
+    // Each element read with Read<T> at its path, "categories[0]" and on; an element that cannot be read adds its error and
+    // is left out.
+    private List<T> ReadEach<T>(List<JsonElement> elements, string path, IList<string> errors)
+        where T : class
+    {
+        var result = new List<T>();
+
+        for (var i = 0; i < (elements?.Count ?? 0); i++)
+        {
+            var item = Read<T>(elements[i], $"{path}[{i}]", errors);
+
+            if (item != null)
+            {
+                result.Add(item);
+            }
+        }
+
+        return result;
     }
 
     protected virtual (int Categories, int Properties) CountTree(IList<CatalogSetupCategory> categories)
@@ -474,13 +474,8 @@ public partial class CatalogSetupTools(
 
     protected virtual string GetPartialFailureMessage(string action, CatalogChangePlan plan, CatalogChangeApplyResult result)
     {
-        var applied = result.Applied.Count == 0
-            ? "nothing"
-            : string.Join("; ", result.Applied.Take(MaxNamedChanges).Select(x => x.Label)) +
-                (result.Applied.Count > MaxNamedChanges ? $" and {result.Applied.Count - MaxNamedChanges} more" : string.Empty);
-        var notApplied = result.NotApplied.Count == 0
-            ? string.Empty
-            : $" Not applied: {result.NotApplied.Count} change{(result.NotApplied.Count == 1 ? string.Empty : "s")} after it.";
+        var applied = DescribeApplied(result);
+        var notApplied = DescribeNotApplied(result);
         var created = result.Applied.Any(x => x.Operation == CatalogChangeOperations.CreateCatalog);
         var repeat = action switch
         {
@@ -494,6 +489,32 @@ public partial class CatalogSetupTools(
 
         return $"Catalog '{plan.Draft.Catalog.Name}' is changed only in part. Applied: {applied}. Failed: {result.Failed.Label}: {result.Error}" +
             $"{notApplied} Nothing was rolled back.{repeat} {show} shows the catalog as it is now.";
+    }
+
+    // The applied changes by their labels, the first MaxNamedChanges named and the rest counted; "nothing" for none.
+    protected virtual string DescribeApplied(CatalogChangeApplyResult result)
+    {
+        if (result.Applied.Count == 0)
+        {
+            return "nothing";
+        }
+
+        var more = result.Applied.Count > MaxNamedChanges ? $" and {result.Applied.Count - MaxNamedChanges} more" : string.Empty;
+
+        return string.Join("; ", result.Applied.Take(MaxNamedChanges).Select(x => x.Label)) + more;
+    }
+
+    // " Not applied: 3 changes after it."; empty when the failed change was the last.
+    protected virtual string DescribeNotApplied(CatalogChangeApplyResult result)
+    {
+        if (result.NotApplied.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var changes = result.NotApplied.Count == 1 ? "change" : "changes";
+
+        return $" Not applied: {result.NotApplied.Count} {changes} after it.";
     }
 
     // What follows an applied change: a new virtual catalog is given to a store with store setup, which this tool never does.

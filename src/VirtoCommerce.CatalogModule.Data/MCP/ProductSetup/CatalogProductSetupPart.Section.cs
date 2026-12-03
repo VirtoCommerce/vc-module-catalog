@@ -24,6 +24,9 @@ public partial class CatalogProductSetupPart
     // The image group an uploaded image is linked in.
     public const string ImageGroup = "images";
 
+    // The dictionary values one search of the plan reads at a time.
+    public const int DictionaryItemPageSize = 1000;
+
     public virtual Type SectionType => typeof(CatalogProductSection);
 
     public virtual async Task<IList<McpSetupPartPlan>> PlanAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
@@ -347,21 +350,7 @@ public partial class CatalogProductSetupPart
     {
         error = null;
         var value = AbstractTypeFactory<PropertyValue>.TryCreateInstance();
-        object converted = property.ValueType switch
-        {
-            PropertyValueType.ShortText or PropertyValueType.LongText or PropertyValueType.Html =>
-                element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ? GetText(element) : null,
-            // A number a decimal cannot hold, such as 1e30, is no value of the property.
-            PropertyValueType.Number => element.ValueKind == JsonValueKind.Number && element.TryGetDecimal(out var decimalValue) ? decimalValue :
-                element.ValueKind == JsonValueKind.String && decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? number : null,
-            PropertyValueType.Integer => element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var integer) ? integer :
-                element.ValueKind == JsonValueKind.String && int.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
-            PropertyValueType.Boolean => element.ValueKind is JsonValueKind.True or JsonValueKind.False ? element.GetBoolean() :
-                element.ValueKind == JsonValueKind.String && bool.TryParse(element.GetString(), out var flag) ? flag : null,
-            PropertyValueType.DateTime => element.ValueKind == JsonValueKind.String &&
-                DateTime.TryParse(element.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var date) ? date : null,
-            _ => null,
-        };
+        var converted = ConvertElement(property.ValueType, element);
 
         if (converted == null)
         {
@@ -374,6 +363,72 @@ public partial class CatalogProductSetupPart
         value.Value = converted;
 
         return value;
+    }
+
+    // A value of a row as a value of the property's type, or null when it is none of them. save_products sets no other type.
+    protected virtual object ConvertElement(PropertyValueType valueType, JsonElement element)
+    {
+        return valueType switch
+        {
+            PropertyValueType.ShortText or PropertyValueType.LongText or PropertyValueType.Html => ConvertText(element),
+            PropertyValueType.Number => ConvertNumber(element),
+            PropertyValueType.Integer => ConvertInteger(element),
+            PropertyValueType.Boolean => ConvertBoolean(element),
+            PropertyValueType.DateTime => ConvertDateTime(element),
+            _ => null,
+        };
+    }
+
+    // A text takes a string, a number or a boolean as it is written.
+    protected virtual object ConvertText(JsonElement element)
+    {
+        return element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ? GetText(element) : null;
+    }
+
+    // A JSON number, or a string that parses as one. A number a decimal cannot hold, such as 1e30, is no value of the property.
+    protected virtual object ConvertNumber(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            return element.TryGetDecimal(out var number) ? number : null;
+        }
+
+        return element.ValueKind == JsonValueKind.String && decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    // A JSON number that an int holds, or a string that parses as one.
+    protected virtual object ConvertInteger(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            return element.TryGetInt32(out var integer) ? integer : null;
+        }
+
+        return element.ValueKind == JsonValueKind.String && int.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    // true or false, or a string that parses as one.
+    protected virtual object ConvertBoolean(JsonElement element)
+    {
+        if (element.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return element.GetBoolean();
+        }
+
+        return element.ValueKind == JsonValueKind.String && bool.TryParse(element.GetString(), out var flag) ? flag : null;
+    }
+
+    // A string that parses as a date, in UTC: one without an offset is taken as UTC.
+    protected virtual object ConvertDateTime(JsonElement element)
+    {
+        return element.ValueKind == JsonValueKind.String &&
+            DateTime.TryParse(element.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var date)
+            ? date
+            : null;
     }
 
     protected virtual PropertyValue GetDictionaryValue(Property property, JsonElement element, IList<PropertyDictionaryItem> items, out string error)
@@ -512,7 +567,7 @@ public partial class CatalogProductSetupPart
         var criteria = AbstractTypeFactory<PropertyDictionaryItemSearchCriteria>.TryCreateInstance();
         criteria.PropertyIds = propertyIds;
         // Every value, in pages of 1,000, without copies: the values are matched, never changed.
-        criteria.Take = 1000;
+        criteria.Take = DictionaryItemPageSize;
         var items = await dictionaryItemSearchService.SearchAllNoCloneAsync(criteria);
 
         return items

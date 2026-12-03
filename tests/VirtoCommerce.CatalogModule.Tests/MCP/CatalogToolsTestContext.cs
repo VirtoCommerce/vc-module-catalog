@@ -742,7 +742,7 @@ public static class CatalogToolsTestContext
     }
 
     // The links of a category or product, as the services load them.
-    private static IList<CategoryLink> LoadLinks(CatalogToolsTestData data, string entryId, string entryType)
+    private static List<CategoryLink> LoadLinks(CatalogToolsTestData data, string entryId, string entryType)
     {
         return data.CategoryLinks
             .Where(x => x.ListEntryId == entryId && x.ListEntryType == entryType)

@@ -32,5 +32,16 @@ public class CatalogDraftCategory
     public IList<Property> Properties { get; set; }
 
     // "Printers > Laser", as get_catalog_structure shows paths; empty for the root.
-    public string Path => IsRoot ? string.Empty : Parent == null || Parent.IsRoot ? Category.Name : $"{Parent.Path}{CatalogTree.PathSeparator}{Category.Name}";
+    public string Path
+    {
+        get
+        {
+            if (IsRoot)
+            {
+                return string.Empty;
+            }
+
+            return Parent == null || Parent.IsRoot ? Category.Name : $"{Parent.Path}{CatalogTree.PathSeparator}{Category.Name}";
+        }
+    }
 }

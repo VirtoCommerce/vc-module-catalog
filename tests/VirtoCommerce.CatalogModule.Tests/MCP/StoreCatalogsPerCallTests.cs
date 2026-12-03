@@ -28,6 +28,9 @@ namespace VirtoCommerce.CatalogModule.Tests.MCP;
 [Trait("Category", "Unit")]
 public class StoreCatalogsPerCallTests
 {
+    // The SKU put_products_on_sale's dry run sends.
+    private static readonly string[] _skuOffSale = ["X-200"];
+
     // A new product's SEO record is a slug, which needs the code pages the platform registers at startup.
     static StoreCatalogsPerCallTests()
     {
@@ -82,7 +85,7 @@ public class StoreCatalogsPerCallTests
         await using var harness = CreateHarness(new CatalogToolsTestData(), x => AddCountingSetup(x, reads));
 
         // Act
-        var result = await CallAsync(harness, ProductManager(), "put_products_on_sale", new { store_id = StoreX, skus = new[] { "X-200" }, expected_count = 1, dryRun = true });
+        var result = await CallAsync(harness, ProductManager(), "put_products_on_sale", new { store_id = StoreX, skus = _skuOffSale, expected_count = 1, dryRun = true });
 
         // Assert
         result.EnsureSucceeded();

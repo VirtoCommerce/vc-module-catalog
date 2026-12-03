@@ -193,16 +193,9 @@ public class CatalogStructureTools(
                 walk.Cut |= cut;
                 linksByParent[parent?.Category.Id ?? string.Empty] = children.Where(x => x.IsLinked).Select(x => x.Category).ToList();
 
-                foreach (var child in children.Where(x => !x.IsLinked && seen.Add(x.Category.Id)))
+                if (!AddOwnToWalk(walk, children, seen, next))
                 {
-                    if (walk.Nodes.Count >= MaxCategories)
-                    {
-                        walk.Cut = true;
-                        return (walk, linksByParent);
-                    }
-
-                    walk.Nodes.Add(child);
-                    next.Add(child);
+                    return (walk, linksByParent);
                 }
             }
 
@@ -211,6 +204,25 @@ public class CatalogStructureTools(
         }
 
         return (walk, linksByParent);
+    }
+
+    // Adds the own categories among the children that the walk has not seen to it and to the next level, while it holds
+    // fewer than MaxCategories: false when it is full, which cuts it.
+    protected virtual bool AddOwnToWalk(CatalogTreeWalk walk, IEnumerable<CatalogTreeNode> children, ISet<string> seen, IList<CatalogTreeNode> next)
+    {
+        foreach (var child in children.Where(x => !x.IsLinked && seen.Add(x.Category.Id)))
+        {
+            if (walk.Nodes.Count >= MaxCategories)
+            {
+                walk.Cut = true;
+                return false;
+            }
+
+            walk.Nodes.Add(child);
+            next.Add(child);
+        }
+
+        return true;
     }
 
     // The products linked into the categories, and into the catalog's root when asked, that the user may read: by the id of
@@ -364,13 +376,13 @@ public class CatalogStructureTools(
     {
         var result = new Dictionary<string, (IList<string> Values, int Total)>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var property in properties.Where(x => x.Dictionary && x.Id != null).DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
+        foreach (var propertyId in properties.Where(x => x.Dictionary && x.Id != null).Select(x => x.Id).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var criteria = AbstractTypeFactory<PropertyDictionaryItemSearchCriteria>.TryCreateInstance();
-            criteria.PropertyIds = [property.Id];
+            criteria.PropertyIds = [propertyId];
             criteria.Take = MaxDictionaryValues;
             var items = await dictionaryItemSearchService.SearchNoCloneAsync(criteria);
-            result[property.Id] = (items.Results.Select(x => x.Alias).ToList(), items.TotalCount);
+            result[propertyId] = (items.Results.Select(x => x.Alias).ToList(), items.TotalCount);
         }
 
         return result;

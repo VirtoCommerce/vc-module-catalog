@@ -20,6 +20,10 @@ public class CatalogToolsAccessTests
 {
     public const string OtherCatalogsNote = "This store also sells products of catalogs you may not read: they are not shown or counted.";
 
+    // SKUs the find_products_not_for_sale calls send: one of Y with one that no catalog has, and one of X with one of Y.
+    private static readonly string[] _skuOfYAndUnknownSku = ["LEAK-Y-100", "NOPE-1"];
+    private static readonly string[] _skusOfXAndY = ["X-100", "LEAK-Y-100"];
+
     [Fact]
     public async Task SearchProducts_GlobalManager_ListsEveryCatalogOfTheVirtualStore()
     {
@@ -215,7 +219,7 @@ public class CatalogToolsAccessTests
         await using var harness = CreateHarness(new CatalogToolsTestData());
 
         // Act
-        var result = await CallAsync(harness, ManagerOf(CatalogX), "find_products_not_for_sale", new { store_id = StoreV, skus = new[] { "LEAK-Y-100", "NOPE-1" } });
+        var result = await CallAsync(harness, ManagerOf(CatalogX), "find_products_not_for_sale", new { store_id = StoreV, skus = _skuOfYAndUnknownSku });
 
         // Assert
         var notFound = result.EnsureSucceeded().Json.GetProperty("not_found").EnumerateArray().Select(x => x.GetString()).ToList();
@@ -569,7 +573,7 @@ public class CatalogToolsAccessTests
             await CallAsync(harness, user, "search_products", new { store_id = StoreV, keyword = "printer" }),
             await CallAsync(harness, user, "get_product", new { store_id = StoreV, sku = "X-100" }),
             await CallAsync(harness, user, "find_products_not_for_sale", new { store_id = StoreV }),
-            await CallAsync(harness, user, "find_products_not_for_sale", new { store_id = StoreV, skus = new[] { "X-100", "LEAK-Y-100" } }),
+            await CallAsync(harness, user, "find_products_not_for_sale", new { store_id = StoreV, skus = _skusOfXAndY }),
         };
 
         // Assert
