@@ -346,12 +346,20 @@ public class ProductActionPlanner(
                 continue;
             }
 
-            var count = group.Count() == 1 ? "1 finding keeps" : $"{group.Count()} findings keep";
-            var requirement = isApprovedRun || part == null ? string.Empty : $" ({access.GetReadRequirement(part)})";
-            reasons.Add($"{part?.Title ?? group.Key}: {count} it from being bought{requirement}");
+            reasons.Add(CountReasons(part, group.Key, group.Count(), isApprovedRun));
         }
 
         return reasons;
+    }
+
+    // A part's findings counted, not named: "Prices: 2 findings keep it from being bought", with the permission that reads
+    // them, except in an approved run. part: null when no installed part has the findings' name.
+    protected virtual string CountReasons(IProductSetupPart part, string partName, int count, bool isApprovedRun)
+    {
+        var keep = count == 1 ? "1 finding keeps" : $"{count} findings keep";
+        var requirement = isApprovedRun || part == null ? string.Empty : $" ({access.GetReadRequirement(part)})";
+
+        return $"{part?.Title ?? partName}: {keep} it from being bought{requirement}";
     }
 
     protected static string GetCatalogName(CatalogStoreView view, string catalogId)

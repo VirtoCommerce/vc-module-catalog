@@ -128,25 +128,9 @@ public class CatalogStructureTools(
         [Description("Levels of own categories to show below the root or the category, from 1 to 10; 2 when left out.")] int? depth = null)
     {
         var user = context.User;
-        var catalog = await access.GetReadableCatalogAsync(user, catalog_id);
-
-        if (!catalog.IsVirtual)
-        {
-            throw new McpException($"Catalog '{catalog.Name}' is a physical catalog: get_catalog_structure shows its categories.");
-        }
-
-        await access.EnsureAllowedAsync(user, catalog, CatalogPermissions.CategoriesRead,
-            $"Your {CatalogPermissions.CategoriesRead} permission does not cover catalog '{catalog_id}'.");
-
+        var catalog = await GetReadableVirtualCatalogAsync(user, catalog_id);
         var responseGroup = $"{CategoryResponseGroup.Info},{CategoryResponseGroup.WithOutlines}";
-        var start = await tree.FindAsync(user, catalog, category, responseGroup);
-
-        if (start?.IsLinked == true)
-        {
-            throw new McpException($"'{category}' is linked into the virtual catalog from another catalog: get_catalog_structure with that " +
-                "catalog's id shows its subtree.");
-        }
-
+        var start = await FindOwnCategoryAsync(user, catalog, category, responseGroup);
         var levels = Math.Clamp(depth ?? DefaultDepth, 1, MaxDepth);
         var walk = await WalkOwnCategoriesAsync(user, catalog, start, levels, responseGroup);
         var productLinks = await GetProductLinksAsync(user, catalog, walk.Walk.Nodes.Select(x => x.Category.Id).ToList(), includeRoot: start == null);
@@ -170,6 +154,37 @@ public class CatalogStructureTools(
             back_office = await links.GetCatalogLinkAsync(),
             next_step = "get_catalog_structure with a linked category's catalog id shows that catalog's categories and properties.",
         };
+    }
+
+    // A virtual catalog whose categories the user may read; a physical one is refused, as get_catalog_structure shows it.
+    protected virtual async Task<Catalog> GetReadableVirtualCatalogAsync(ClaimsPrincipal user, string catalogId)
+    {
+        var catalog = await access.GetReadableCatalogAsync(user, catalogId);
+
+        if (!catalog.IsVirtual)
+        {
+            throw new McpException($"Catalog '{catalog.Name}' is a physical catalog: get_catalog_structure shows its categories.");
+        }
+
+        await access.EnsureAllowedAsync(user, catalog, CatalogPermissions.CategoriesRead,
+            $"Your {CatalogPermissions.CategoriesRead} permission does not cover catalog '{catalogId}'.");
+
+        return catalog;
+    }
+
+    // The own category of the virtual catalog that the call opens, or null for its root; a category linked in from another
+    // catalog is refused, as that catalog's structure shows its subtree.
+    protected virtual async Task<CatalogTreeNode> FindOwnCategoryAsync(ClaimsPrincipal user, Catalog catalog, string category, string responseGroup)
+    {
+        var start = await tree.FindAsync(user, catalog, category, responseGroup);
+
+        if (start?.IsLinked == true)
+        {
+            throw new McpException($"'{category}' is linked into the virtual catalog from another catalog: get_catalog_structure with that " +
+                "catalog's id shows its subtree.");
+        }
+
+        return start;
     }
 
     // The virtual catalog's own categories, level by level, and the categories linked into each one (or into the root,

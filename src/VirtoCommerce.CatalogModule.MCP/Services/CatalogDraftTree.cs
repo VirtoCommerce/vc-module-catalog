@@ -216,8 +216,7 @@ public class CatalogDraftTree(
 
             if (matches.Count > 1)
             {
-                throw new McpException($"'{path}' names {matches.Count} categories: give the id of one of " +
-                    (draft.IsApprovedRun ? "them." : $"{string.Join(", ", matches.Select(x => x.IsNew ? "a category this call adds" : x.Key))}."));
+                throw new McpException(GetSharedNameError(draft, path, matches));
             }
 
             node = matches.FirstOrDefault();
@@ -229,6 +228,14 @@ public class CatalogDraftTree(
         }
 
         return node;
+    }
+
+    // The refusal of a path whose name several categories of a level share: with their ids, or with their count in an
+    // approved run, whose answer is kept for the requester.
+    protected virtual string GetSharedNameError(CatalogDraft draft, string path, IList<CatalogDraftCategory> matches)
+    {
+        return $"'{path}' names {matches.Count} categories: give the id of one of " +
+            (draft.IsApprovedRun ? "them." : $"{string.Join(", ", matches.Select(x => x.IsNew ? "a category this call adds" : x.Key))}.");
     }
 
     // The saved categories under a category: its own subcategories, and the categories of other catalogs linked into it

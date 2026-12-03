@@ -236,14 +236,7 @@ public class ProductActionTools(
         }
 
         examples.AddExamples(preview, changed, x => (x.Product.Name, GetAfter(action, mode, plan, x)));
-
-        if (refused.Count > 0)
-        {
-            var shown = McpShortening.ShortenList(refused);
-            preview.Warnings.Add($"{ProductRowTexts.CountProducts(refused.Count)} refused: approval {(isDelete ? "deletes" : "changes")} the others." +
-                (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
-            preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
-        }
+        AddRefusedWarnings(preview, refused, isDelete);
 
         if (!isDelete)
         {
@@ -256,6 +249,21 @@ public class ProductActionTools(
         preview.NextStep = "After approval a background job works through the products in batches; get_job_status follows it, and its result names every refused product.";
 
         return preview;
+    }
+
+    // The refused products, each with its reasons: the first ones named when there are many, as the job's result names every
+    // one.
+    protected virtual void AddRefusedWarnings(ProductActionPreview preview, IList<ProductSetupRow> refused, bool isDelete)
+    {
+        if (refused.Count == 0)
+        {
+            return;
+        }
+
+        var shown = McpShortening.ShortenList(refused);
+        preview.Warnings.Add($"{ProductRowTexts.CountProducts(refused.Count)} refused: approval {(isDelete ? "deletes" : "changes")} the others." +
+            (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
+        preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
     }
 
     // The changed products whose variations the call does not name: those keep their own state.

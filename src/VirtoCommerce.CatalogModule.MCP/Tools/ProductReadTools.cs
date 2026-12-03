@@ -159,41 +159,10 @@ public class ProductReadTools(
     {
         var user = context.User;
         var view = await access.GetStoreViewAsync(user, store_id);
-
-        if (skus?.Length > MaxSkus)
-        {
-            throw new McpException($"{skus.Length} SKUs were sent; one call checks at most {MaxSkus}.");
-        }
-
-        IList<CatalogProduct> products;
-        List<string> notFound = null;
-        string window;
-        int? nextSkip = null;
-
-        if (skus?.Length > 0)
-        {
-            if (!string.IsNullOrWhiteSpace(category) || skip != null || take != null)
-            {
-                throw new McpException("Send either skus, or a window with category, skip and take: not both.");
-            }
-
-            products = await storeProducts.FindBySkusAsync(user, view, skus, RowResponseGroup);
-            notFound = skus.Where(sku => !string.IsNullOrWhiteSpace(sku) && !products.Any(x => x.Code.EqualsIgnoreCase(sku.Trim())))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            window = skus.Length == 1 ? "The SKU you named." : $"The {skus.Length} SKUs you named.";
-        }
-        else
-        {
-            var paging = await pageSizeResolver.GetPagingAsync(skip, take);
-            var node = await tree.FindAsync(user, view.StoreCatalog, category, nameof(CategoryResponseGroup.Info));
-            var (ids, totalCount) = await productIndex.SearchAsync(view, keyword: null, node?.Outline,
-                [new SortingField(StoreProductIndex.ModifiedDateField, isDescending: true)], paging.Skip, paging.Take);
-            products = await storeProducts.LoadReadableAsync(user, ids, RowResponseGroup);
-            window = GetWindowText(paging.Skip, ids.Count, totalCount, node?.Path);
-            nextSkip = paging.Skip + ids.Count < totalCount && ids.Count > 0 ? paging.Skip + ids.Count : null;
-        }
-
+        var bySkus = skus?.Length > 0;
+        var (products, notFound, window, nextSkip) = bySkus
+            ? await FindNamedProductsAsync(user, view, skus, category, skip, take)
+            : await FindWindowProductsAsync(user, view, category, skip, take);
         var findings = await CheckAsync(view, products);
         var link = await links.GetCatalogLinkAsync();
         var notForSale = new List<object>();
@@ -209,18 +178,57 @@ public class ProductReadTools(
             @checked = window,
             not_for_sale = notForSale,
             for_sale = products.Count - notForSale.Count,
-            not_found = notFound?.Count > 0
-                ? notFound.Select(x => storeProducts.GetUnknownSkuText(view, x)).ToList()
-                : null,
+            not_found = notFound,
             next_skip = nextSkip,
             store_wide = await GetStoreWideCountsAsync(view),
             other_catalogs = view.HasOtherCatalogs ? OtherCatalogsNote : null,
-            not_in_index = skus?.Length > 0 ? null : "A product that is not in the search index yet is found by its SKU only: send it in skus.",
+            not_in_index = bySkus ? null : "A product that is not in the search index yet is found by its SKU only: send it in skus.",
             checked_parts = GetCheckedParts(),
             next_step = nextSkip != null
                 ? "Call again with skip = next_skip for the next window."
                 : "Fix the findings that block the sale; get_product shows a product with all its findings.",
         };
+    }
+
+    // The products the SKUs name, also ones not in the search index yet, and the SKUs not found, as the answer names them;
+    // at most MaxSkus of them, and no window with them.
+    protected virtual async Task<(IList<CatalogProduct> Products, IList<string> NotFound, string Window, int? NextSkip)> FindNamedProductsAsync(
+        ClaimsPrincipal user, CatalogStoreView view, string[] skus, string category, int? skip, int? take)
+    {
+        if (skus.Length > MaxSkus)
+        {
+            throw new McpException($"{skus.Length} SKUs were sent; one call checks at most {MaxSkus}.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(category) || skip != null || take != null)
+        {
+            throw new McpException("Send either skus, or a window with category, skip and take: not both.");
+        }
+
+        var products = await storeProducts.FindBySkusAsync(user, view, skus, RowResponseGroup);
+        var notFound = skus.Where(sku => !string.IsNullOrWhiteSpace(sku) && !products.Any(x => x.Code.EqualsIgnoreCase(sku.Trim())))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(x => storeProducts.GetUnknownSkuText(view, x))
+            .ToList();
+        var window = skus.Length == 1 ? "The SKU you named." : $"The {skus.Length} SKUs you named.";
+
+        return (products, notFound.Count > 0 ? notFound : null, window, null);
+    }
+
+    // A window of the store's products, most recently changed first, in a category or in the whole store, and the next
+    // window's skip, null after the last window. A window names no SKUs, so it finds none missing.
+    protected virtual async Task<(IList<CatalogProduct> Products, IList<string> NotFound, string Window, int? NextSkip)> FindWindowProductsAsync(
+        ClaimsPrincipal user, CatalogStoreView view, string category, int? skip, int? take)
+    {
+        var paging = await pageSizeResolver.GetPagingAsync(skip, take);
+        var node = await tree.FindAsync(user, view.StoreCatalog, category, nameof(CategoryResponseGroup.Info));
+        var (ids, totalCount) = await productIndex.SearchAsync(view, keyword: null, node?.Outline,
+            [new SortingField(StoreProductIndex.ModifiedDateField, isDescending: true)], paging.Skip, paging.Take);
+        var products = await storeProducts.LoadReadableAsync(user, ids, RowResponseGroup);
+        var window = GetWindowText(paging.Skip, ids.Count, totalCount, node?.Path);
+        int? nextSkip = paging.Skip + ids.Count < totalCount && ids.Count > 0 ? paging.Skip + ids.Count : null;
+
+        return (products, null, window, nextSkip);
     }
 
     protected virtual async Task<IList<McpFinding>> CheckAsync(CatalogStoreView view, IList<CatalogProduct> products)
@@ -274,23 +282,7 @@ public class ProductReadTools(
 
         if (states.TryGetValue(CatalogProductSetupPart.PartName, out var catalogStates) && catalogStates.TryGetValue(product.Id, out var catalogState))
         {
-            foreach (var (key, value) in JsonSerializer.SerializeToNode(catalogState, McpSerialization.Options)?.AsObject() ?? [])
-            {
-                row[key] = value?.DeepClone();
-            }
-
-            // The part builds the category path without a user: the path shown is the one the user may read.
-            var categoryField = McpSerialization.Options.PropertyNamingPolicy?.ConvertName(nameof(CatalogProductSection.Category)) ?? nameof(CatalogProductSection.Category);
-            var category = categoryPaths.GetPath(product, view.StoreCatalog.Id, view.CategoryReadableCatalogIds);
-
-            if (category == null)
-            {
-                row.Remove(categoryField);
-            }
-            else
-            {
-                row[categoryField] = category;
-            }
+            AddCatalogFields(row, view, product, catalogState);
         }
 
         foreach (var part in setupService.GetParts().OfType<IProductSetupState>().Where(x => !x.Name.EqualsIgnoreCase(CatalogProductSetupPart.PartName)))
@@ -311,6 +303,28 @@ public class ProductReadTools(
         }
 
         return row;
+    }
+
+    // Catalog's fields of the product row, from the part's state. The part builds the category path without a user: the
+    // path shown is the one the user may read.
+    protected virtual void AddCatalogFields(JsonObject row, CatalogStoreView view, CatalogProduct product, object catalogState)
+    {
+        foreach (var (key, value) in JsonSerializer.SerializeToNode(catalogState, McpSerialization.Options)?.AsObject() ?? [])
+        {
+            row[key] = value?.DeepClone();
+        }
+
+        var categoryField = McpSerialization.Options.PropertyNamingPolicy?.ConvertName(nameof(CatalogProductSection.Category)) ?? nameof(CatalogProductSection.Category);
+        var category = categoryPaths.GetPath(product, view.StoreCatalog.Id, view.CategoryReadableCatalogIds);
+
+        if (category == null)
+        {
+            row.Remove(categoryField);
+        }
+        else
+        {
+            row[categoryField] = category;
+        }
     }
 
     // A product's variations, at most MaxVariations of them, that the user may read, and how many it has.

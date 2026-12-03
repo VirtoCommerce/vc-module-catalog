@@ -158,21 +158,12 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
 
         if (view.StoreCatalog.IsVirtual && node.Category.CatalogId.EqualsIgnoreCase(view.StoreCatalog.Id))
         {
-            var (children, _, _) = await tree.GetChildrenAsync(user, view.StoreCatalog, node, CategoryResponseGroup);
-            var linked = children.Where(x => x.IsLinked && !x.Category.CatalogId.EqualsIgnoreCase(view.StoreCatalog.Id)).ToList();
+            (node, result.Error) = await GetLinkedCategoryAsync(user, view, node, isApprovedRun);
 
-            if (linked.Count != 1)
+            if (result.Error != null)
             {
-                result.Error = linked.Count switch
-                {
-                    0 => $"No category of a physical catalog is linked into '{node.Path}'. Link one with apply_virtual_catalog_changes, or give the path of a linked category.",
-                    _ when isApprovedRun => $"{linked.Count} categories are linked into '{node.Path}'. Give the path of one of them.",
-                    _ => $"Several categories are linked into '{node.Path}': {string.Join(", ", linked.Select(x => $"'{x.Path}'"))}. Give the path of one of them.",
-                };
                 return result;
             }
-
-            node = linked[0];
         }
 
         // The category as a new product takes it: with its properties, inherited ones included.
@@ -185,6 +176,29 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         }
 
         return result;
+    }
+
+    // The one category of a physical catalog linked directly into an own category of the store's virtual catalog, which a
+    // product of that own category goes into; with the refusal when none or several are linked in.
+    protected virtual async Task<(CatalogTreeNode Node, string Error)> GetLinkedCategoryAsync(ClaimsPrincipal user, CatalogStoreView view, CatalogTreeNode node,
+        bool isApprovedRun)
+    {
+        var (children, _, _) = await tree.GetChildrenAsync(user, view.StoreCatalog, node, CategoryResponseGroup);
+        var linked = children.Where(x => x.IsLinked && !x.Category.CatalogId.EqualsIgnoreCase(view.StoreCatalog.Id)).ToList();
+
+        if (linked.Count == 1)
+        {
+            return (linked[0], null);
+        }
+
+        var error = linked.Count switch
+        {
+            0 => $"No category of a physical catalog is linked into '{node.Path}'. Link one with apply_virtual_catalog_changes, or give the path of a linked category.",
+            _ when isApprovedRun => $"{linked.Count} categories are linked into '{node.Path}'. Give the path of one of them.",
+            _ => $"Several categories are linked into '{node.Path}': {string.Join(", ", linked.Select(x => $"'{x.Path}'"))}. Give the path of one of them.",
+        };
+
+        return (null, error);
     }
 
     protected virtual void ResolveExisting(ProductSetupRow row, CatalogProduct product, ResolvedCategory category)
@@ -255,11 +269,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
             var parentSku = GetSection(row).ParentSku?.Trim();
             if (string.IsNullOrEmpty(parentSku))
             {
-                if (!row.IsNewProduct && !string.IsNullOrEmpty(row.Product.MainProductId) && GetSection(row).ParentSku != null)
-                {
-                    row.Errors.Add($"SKU '{row.Sku}' is a variation: its parent changes in the back office.");
-                }
-
+                CheckParentNotRemoved(row);
                 continue;
             }
 
@@ -267,10 +277,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
 
             if (parent == null)
             {
-                var refused = rows.FirstOrDefault(x => x.IsRefused && x.Sku.EqualsIgnoreCase(parentSku));
-                row.Errors.Add(refused != null
-                    ? $"Its parent, row {refused.Number} (SKU '{parentSku}'), was refused."
-                    : $"Parent SKU '{parentSku}' was found neither in the store nor in this call.");
+                row.Errors.Add(GetMissingParentError(rows, parentSku));
                 continue;
             }
 
@@ -278,11 +285,40 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
             {
                 ResolveNewVariation(row, parent, parentSku);
             }
-            else if (!parent.Id.EqualsIgnoreCase(row.Product.MainProductId))
+            else
             {
-                row.Errors.Add($"SKU '{row.Sku}' is {(string.IsNullOrEmpty(row.Product.MainProductId) ? "a product" : "a variation of another product")}: its parent changes in the back office.");
+                CheckParentNotChanged(row, parent);
             }
         }
+    }
+
+    // A row of an existing variation that sends parent_sku empty is refused: a variation's parent changes in the back office.
+    protected virtual void CheckParentNotRemoved(ProductSetupRow row)
+    {
+        if (!row.IsNewProduct && !string.IsNullOrEmpty(row.Product.MainProductId) && GetSection(row).ParentSku != null)
+        {
+            row.Errors.Add($"SKU '{row.Sku}' is a variation: its parent changes in the back office.");
+        }
+    }
+
+    // A row of an existing product that names another parent than its own is refused: the parent changes in the back office.
+    protected virtual void CheckParentNotChanged(ProductSetupRow row, CatalogProduct parent)
+    {
+        if (!parent.Id.EqualsIgnoreCase(row.Product.MainProductId))
+        {
+            var kind = string.IsNullOrEmpty(row.Product.MainProductId) ? "a product" : "a variation of another product";
+            row.Errors.Add($"SKU '{row.Sku}' is {kind}: its parent changes in the back office.");
+        }
+    }
+
+    // Why a parent SKU names no parent: its row was refused, or neither the store nor the call has it.
+    protected virtual string GetMissingParentError(IList<ProductSetupRow> rows, string parentSku)
+    {
+        var refused = rows.FirstOrDefault(x => x.IsRefused && x.Sku.EqualsIgnoreCase(parentSku));
+
+        return refused != null
+            ? $"Its parent, row {refused.Number} (SKU '{parentSku}'), was refused."
+            : $"Parent SKU '{parentSku}' was found neither in the store nor in this call.";
     }
 
     // The parent a parent SKU names: a row of the call, else the one product of the store with the SKU; null when neither

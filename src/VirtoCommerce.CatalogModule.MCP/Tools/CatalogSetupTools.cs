@@ -236,34 +236,10 @@ public partial class CatalogSetupTools(
 
         for (var i = 0; i < changes.Count; i++)
         {
-            var path = $"changes[{i}]";
-            var fields = changes[i].ValueKind == JsonValueKind.Object ? changes[i].EnumerateObject().ToList() : null;
+            var change = ReadChange(changes[i], i, operations, errors);
 
-            if (fields?.Count != 1)
+            if (change != null)
             {
-                errors.Add($"{path}: a change is an object with one key, its operation, such as {{ \"rename_category\": {{ \"category\": " +
-                    "\"Printers > Laser\", \"name\": \"Laser printers\" }} }}.");
-                continue;
-            }
-
-            var operation = fields[0].Name.ToLowerInvariant();
-            var payloadType = operations.Contains(operation) ? GetPayloadType(operation) : null;
-
-            if (payloadType == null)
-            {
-                errors.Add($"{path}: '{fields[0].Name}' is not an operation. The operations are {string.Join(", ", operations.Take(operations.Count - 1))} " +
-                    $"and {operations[^1]}.");
-                continue;
-            }
-
-            var payload = Read(fields[0].Value, payloadType, $"{path}.{operation}", errors);
-
-            if (payload != null)
-            {
-                var change = AbstractTypeFactory<CatalogChangeRequest>.TryCreateInstance();
-                change.Number = i + 1;
-                change.Operation = operation;
-                change.Payload = payload;
                 result.Add(change);
             }
         }
@@ -274,6 +250,45 @@ public partial class CatalogSetupTools(
         }
 
         return result;
+    }
+
+    // The change at index: an object with one key, an operation the tool takes, whose value is that operation's fields;
+    // null when it cannot be read, with the error.
+    protected virtual CatalogChangeRequest ReadChange(JsonElement json, int index, IReadOnlyList<string> operations, IList<string> errors)
+    {
+        var path = $"changes[{index}]";
+        var fields = json.ValueKind == JsonValueKind.Object ? json.EnumerateObject().ToList() : null;
+
+        if (fields?.Count != 1)
+        {
+            errors.Add($"{path}: a change is an object with one key, its operation, such as {{ \"rename_category\": {{ \"category\": " +
+                "\"Printers > Laser\", \"name\": \"Laser printers\" }} }}.");
+            return null;
+        }
+
+        var operation = fields[0].Name.ToLowerInvariant();
+        var payloadType = operations.Contains(operation) ? GetPayloadType(operation) : null;
+
+        if (payloadType == null)
+        {
+            errors.Add($"{path}: '{fields[0].Name}' is not an operation. The operations are {string.Join(", ", operations.Take(operations.Count - 1))} " +
+                $"and {operations[^1]}.");
+            return null;
+        }
+
+        var payload = Read(fields[0].Value, payloadType, $"{path}.{operation}", errors);
+
+        if (payload == null)
+        {
+            return null;
+        }
+
+        var change = AbstractTypeFactory<CatalogChangeRequest>.TryCreateInstance();
+        change.Number = index + 1;
+        change.Operation = operation;
+        change.Payload = payload;
+
+        return change;
     }
 
     // The type of an operation's fields; null for a name that is no operation.
@@ -395,7 +410,22 @@ public partial class CatalogSetupTools(
         // kept for the requester, so it counts them only.
         var storeCount = storesByCatalog.TryGetValue(catalog.Id, out var stores) ? stores.Count : 0;
         preview.SoldBy = plan.Draft.IsApprovedRun ? CountStores(storeCount) : reach.Describe(user, storesByCatalog, catalog.Id);
+        AddWarnings(preview, action, plan, storeCount);
 
+        preview.Storefront = await indexingTexts.GetIndexingSentenceAsync(await links.GetSearchIndexLinkAsync());
+        preview.BackOffice = await links.GetCatalogLinkAsync();
+        preview.NextStep = dryRun
+            ? "Show the user the changes and the warnings. A dry run is submitted by calling again without dryRun; the change then waits in " +
+                "Agent approvals."
+            : GetAppliedNextStep(action, catalog);
+
+        return preview;
+    }
+
+    // The preview's warnings: the stores the change reaches, the plan's own warnings, and that several changes are not one
+    // transaction.
+    protected virtual void AddWarnings(CatalogChangePreview preview, string action, CatalogChangePlan plan, int storeCount)
+    {
         if (storeCount > 0)
         {
             preview.AddWarning($"The change reaches the {CountStores(storeCount)} that sell from this catalog.");
@@ -412,15 +442,6 @@ public partial class CatalogSetupTools(
                 ? "Not a transaction: if a step fails, the steps before it stay applied; the answer says which, and the same call repeated finishes it."
                 : "Not a transaction: if a change fails, the changes before it stay applied; the answer says which.");
         }
-
-        preview.Storefront = await indexingTexts.GetIndexingSentenceAsync(await links.GetSearchIndexLinkAsync());
-        preview.BackOffice = await links.GetCatalogLinkAsync();
-        preview.NextStep = dryRun
-            ? "Show the user the changes and the warnings. A dry run is submitted by calling again without dryRun; the change then waits in " +
-                "Agent approvals."
-            : GetAppliedNextStep(action, catalog);
-
-        return preview;
     }
 
     // "Adds 3 categories and 5 properties; removes 1 category. Already there, left as they are: 2 categories."

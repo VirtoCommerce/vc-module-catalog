@@ -144,30 +144,7 @@ public class CatalogChangeApplier(
 
         foreach (var change in batch)
         {
-            IHasLinks entry = change.LinkedCategory != null
-                ? categories.FirstOrDefault(x => x.Id.EqualsIgnoreCase(change.LinkedCategory.Id))
-                : products.FirstOrDefault(x => x.Id.EqualsIgnoreCase(change.LinkedProduct.Id));
-
-            if (entry == null)
-            {
-                throw new McpException($"{change.Label}: what it links was not found: it was removed meanwhile.");
-            }
-
-            var link = AbstractTypeFactory<CategoryLink>.TryCreateInstance();
-            link.ListEntryId = entry.Id;
-            link.CatalogId = change.Catalog.Id;
-            link.CategoryId = change.Category.IsRoot ? null : change.Category.Category.Id;
-
-            if (add && !entry.Links.Contains(link))
-            {
-                entry.Links.Add(link);
-            }
-            else if (!add && !entry.Links.Remove(link))
-            {
-                // Not among the links as the change names it: removed meanwhile, or saved through the API without its
-                // catalog's id. Nothing is saved, so no removal is answered as applied.
-                throw new McpException($"{change.Label}: the link was not found, so it was not removed.");
-            }
+            ApplyLink(change, categories, products, add);
         }
 
         if (products.Count > 0)
@@ -178,6 +155,35 @@ public class CatalogChangeApplier(
         if (categories.Count > 0)
         {
             await categoryService.SaveChangesAsync(categories);
+        }
+    }
+
+    // One change's link, added to or removed from the links of what it links, among the categories and products read.
+    protected virtual void ApplyLink(CatalogPlannedChange change, IList<Category> categories, IList<CatalogProduct> products, bool add)
+    {
+        IHasLinks entry = change.LinkedCategory != null
+            ? categories.FirstOrDefault(x => x.Id.EqualsIgnoreCase(change.LinkedCategory.Id))
+            : products.FirstOrDefault(x => x.Id.EqualsIgnoreCase(change.LinkedProduct.Id));
+
+        if (entry == null)
+        {
+            throw new McpException($"{change.Label}: what it links was not found: it was removed meanwhile.");
+        }
+
+        var link = AbstractTypeFactory<CategoryLink>.TryCreateInstance();
+        link.ListEntryId = entry.Id;
+        link.CatalogId = change.Catalog.Id;
+        link.CategoryId = change.Category.IsRoot ? null : change.Category.Category.Id;
+
+        if (add && !entry.Links.Contains(link))
+        {
+            entry.Links.Add(link);
+        }
+        else if (!add && !entry.Links.Remove(link))
+        {
+            // Not among the links as the change names it: removed meanwhile, or saved through the API without its
+            // catalog's id. Nothing is saved, so no removal is answered as applied.
+            throw new McpException($"{change.Label}: the link was not found, so it was not removed.");
         }
     }
 

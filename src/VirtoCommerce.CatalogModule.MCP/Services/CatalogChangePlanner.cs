@@ -493,16 +493,7 @@ public class CatalogChangePlanner(
 
         if (request.DisplayName != null)
         {
-            var language = GetLanguage(plan.Draft);
-            var from = GetDisplayName(planned, language);
-            var to = request.DisplayName.Trim();
-
-            if (!string.Equals(from ?? string.Empty, to, StringComparison.Ordinal))
-            {
-                SetDisplayName(planned, language, to);
-                change.PropertyChanged = true;
-                change.Changes.Add(CreateRow($"{label}: display_name", from, to.Length == 0 ? null : to));
-            }
+            PlanDisplayName(plan.Draft, change, label, request.DisplayName);
         }
 
         if (request.Required.HasValue && request.Required.Value != planned.Required)
@@ -534,6 +525,22 @@ public class CatalogChangePlanner(
         property.Required = planned.Required;
 
         return true;
+    }
+
+    // The planned property's display name in the catalog's language, when the one sent differs from it.
+    protected virtual void PlanDisplayName(CatalogDraft draft, CatalogPlannedChange change, string label, string displayName)
+    {
+        var planned = change.Property;
+        var language = GetLanguage(draft);
+        var from = GetDisplayName(planned, language);
+        var to = displayName.Trim();
+
+        if (!string.Equals(from ?? string.Empty, to, StringComparison.Ordinal))
+        {
+            SetDisplayName(planned, language, to);
+            change.PropertyChanged = true;
+            change.Changes.Add(CreateRow($"{label}: display_name", from, to.Length == 0 ? null : to));
+        }
     }
 
     protected virtual async Task<bool> PlanRemovePropertyAsync(CatalogChangePlan plan, int number, RemovePropertyChange request)
@@ -650,18 +657,7 @@ public class CatalogChangePlanner(
         var removed = ReadValues(request.RemoveValues, property.Name);
         var language = GetLanguage(draft);
 
-        foreach (var value in added)
-        {
-            if (existing.Any(x => x.Alias.EqualsIgnoreCase(value)))
-            {
-                throw new McpException($"'{value}' is already a value of '{property.Name}'.");
-            }
-
-            if (removed.ContainsIgnoreCase(value))
-            {
-                throw new McpException($"'{value}' is both added and removed.");
-            }
-        }
+        CheckAddedValues(property, existing, added, removed);
 
         var sortOrder = existing.Count == 0 ? 0 : existing.Max(x => x.SortOrder) + 1;
         change.AddedValues = added.Select((value, index) => CreateDictionaryItem(value, sortOrder + index, language)).ToList();
@@ -689,6 +685,23 @@ public class CatalogChangePlanner(
         if (change.AddedValues.Count + change.RemovedValues.Count > 0)
         {
             change.Permissions.Add(CreateValuesNeed(change.AddedValues.Concat(change.RemovedValues).ToList()));
+        }
+    }
+
+    // Each added value is new to the property, and not removed by the same change.
+    protected virtual void CheckAddedValues(Property property, IList<PropertyDictionaryItem> existing, IList<string> added, IList<string> removed)
+    {
+        foreach (var value in added)
+        {
+            if (existing.Any(x => x.Alias.EqualsIgnoreCase(value)))
+            {
+                throw new McpException($"'{value}' is already a value of '{property.Name}'.");
+            }
+
+            if (removed.ContainsIgnoreCase(value))
+            {
+                throw new McpException($"'{value}' is both added and removed.");
+            }
         }
     }
 
@@ -722,19 +735,7 @@ public class CatalogChangePlanner(
             return (draft.Root, EnsureSaved(catalogProperty));
         }
 
-        var found = new List<(CatalogDraftCategory Owner, Property Property)>();
-
-        foreach (var saved in (await propertyService.GetAllCatalogPropertiesAsync(draft.Catalog.Id))
-            .Where(x => !string.IsNullOrEmpty(x.CategoryId) && x.Name.EqualsIgnoreCase(name)))
-        {
-            var owner = await draftTree.FindByIdAsync(draft, saved.CategoryId);
-            var property = owner == null ? null : (await draftTree.GetPropertiesAsync(owner)).FirstOrDefault(x => x.Id.EqualsIgnoreCase(saved.Id));
-
-            if (property != null)
-            {
-                found.Add((owner, property));
-            }
-        }
+        var found = await FindInCategoriesAsync(draft, name);
 
         if (found.Count > 1)
         {
@@ -753,6 +754,26 @@ public class CatalogChangePlanner(
         }
 
         throw new McpException($"Catalog '{draft.Catalog.Name}' has no property named '{name}'. get_catalog_structure lists the properties.");
+    }
+
+    // The categories of the catalog's tree that have a saved property of the name, each with the draft's copy of it.
+    protected virtual async Task<IList<(CatalogDraftCategory Owner, Property Property)>> FindInCategoriesAsync(CatalogDraft draft, string name)
+    {
+        var found = new List<(CatalogDraftCategory Owner, Property Property)>();
+
+        foreach (var saved in (await propertyService.GetAllCatalogPropertiesAsync(draft.Catalog.Id))
+            .Where(x => !string.IsNullOrEmpty(x.CategoryId) && x.Name.EqualsIgnoreCase(name)))
+        {
+            var owner = await draftTree.FindByIdAsync(draft, saved.CategoryId);
+            var property = owner == null ? null : (await draftTree.GetPropertiesAsync(owner)).FirstOrDefault(x => x.Id.EqualsIgnoreCase(saved.Id));
+
+            if (property != null)
+            {
+                found.Add((owner, property));
+            }
+        }
+
+        return found;
     }
 
     // What the removal of a category deletes, as the user may see it: the catalog's own objects counted; another catalog's
@@ -864,8 +885,7 @@ public class CatalogChangePlanner(
         {
             if (categoriesReadable.ContainsIgnoreCase(id))
             {
-                warnings.Add($"{Count(count, "category", "categories")} of catalog '{names.GetValueOrDefault(id, id)}' linked into them " +
-                    $"{(count == 1 ? "loses its link" : "lose their links")}, and {(count == 1 ? "stays" : "stay")} in {(count == 1 ? "its" : "their")} own catalog.");
+                warnings.Add(DescribeLinksIn(names.GetValueOrDefault(id, id), count));
             }
             else
             {
@@ -894,31 +914,20 @@ public class CatalogChangePlanner(
         return warnings;
     }
 
+    // "2 categories of catalog 'Office' linked into them lose their links, and stay in their own catalog."
+    protected virtual string DescribeLinksIn(string catalogName, int count)
+    {
+        var (lose, stay) = count == 1 ? ("loses its link", "stays in its") : ("lose their links", "stay in their");
+
+        return $"{Count(count, "category", "categories")} of catalog '{catalogName}' linked into them {lose}, and {stay} own catalog.";
+    }
+
     // What a property's removal deletes. The platform deletes the values by the property's name on every product of the
     // catalog, or every category, so the values of another property of that name there go too.
     protected virtual async Task<IList<string>> GetPropertyRemovalWarningsAsync(CatalogDraft draft, Property property)
     {
-        var warnings = new List<string>();
         var onItems = property.Type is PropertyType.Product or PropertyType.Variation;
-
-        if (onItems)
-        {
-            var count = await removalCounter.CountIndexedValuesAsync(draft.Catalog.Id, property);
-
-            warnings.Add(count switch
-            {
-                null => "Its values on the catalog's products and variations go with it; the search index cannot count them here.",
-                0L => "No product or variation of the catalog shows a value of it in the search index.",
-                _ when property.ValueType == PropertyValueType.Boolean => $"{CountItems(count.Value)} of the catalog {(count == 1 ? "shows" : "show")} " +
-                    "true for it in the search index; its values go with it.",
-                _ => $"{CountItems(count.Value)} of the catalog {(count == 1 ? "shows" : "show")} a value of it in the search index; " +
-                    $"{(count == 1 ? "its value goes" : "their values go")} with it.",
-            });
-        }
-        else
-        {
-            warnings.Add(property.Type == PropertyType.Category ? "Its values on the catalog's categories go with it." : "Its value on the catalog goes with it.");
-        }
+        var warnings = new List<string> { await GetValuesRemovalWarningAsync(draft, property, onItems) };
 
         // Its dictionary values are deleted with it (the database cascades), and the values set from them.
         if (property.Dictionary)
@@ -931,21 +940,10 @@ public class CatalogChangePlanner(
             }
         }
 
-        var sameName = (await propertyService.GetAllCatalogPropertiesAsync(draft.Catalog.Id))
-            .Where(x => !x.Id.EqualsIgnoreCase(property.Id) && x.Name.EqualsIgnoreCase(property.Name))
-            .Where(x => onItems ? x.Type is PropertyType.Product or PropertyType.Variation : x.Type == property.Type)
-            .ToList();
+        var owners = await GetSameNameOwnersAsync(draft, property, onItems);
 
-        if (sameName.Count > 0)
+        if (owners.Count > 0)
         {
-            var owners = new List<string>();
-
-            foreach (var categoryId in sameName.Select(x => x.CategoryId))
-            {
-                var owner = string.IsNullOrEmpty(categoryId) ? draft.Root : await draftTree.FindByIdAsync(draft, categoryId);
-                owners.Add(owner == null ? "another category of this catalog" : draftTree.Describe(draft, owner));
-            }
-
             warnings.Add($"The platform deletes values by name in the whole catalog, so the '{property.Name}' properties of {JoinWords(owners)} " +
                 "lose their values too.");
         }
@@ -955,12 +953,80 @@ public class CatalogChangePlanner(
         return warnings;
     }
 
+    // What the removal does to the property's values: on the catalog's products and variations, counted in the search index;
+    // on its categories, or on the catalog itself, said.
+    protected virtual async Task<string> GetValuesRemovalWarningAsync(CatalogDraft draft, Property property, bool onItems)
+    {
+        if (!onItems)
+        {
+            return property.Type == PropertyType.Category ? "Its values on the catalog's categories go with it." : "Its value on the catalog goes with it.";
+        }
+
+        var count = await removalCounter.CountIndexedValuesAsync(draft.Catalog.Id, property);
+
+        return count switch
+        {
+            null => "Its values on the catalog's products and variations go with it; the search index cannot count them here.",
+            0L => "No product or variation of the catalog shows a value of it in the search index.",
+            _ when property.ValueType == PropertyValueType.Boolean => $"{CountItems(count.Value)} of the catalog {(count == 1 ? "shows" : "show")} " +
+                "true for it in the search index; its values go with it.",
+            _ => $"{CountItems(count.Value)} of the catalog {(count == 1 ? "shows" : "show")} a value of it in the search index; " +
+                $"{(count == 1 ? "its value goes" : "their values go")} with it.",
+        };
+    }
+
+    // The other properties of the name that the platform's deletion by name reaches, each by where it is declared: on the
+    // catalog's products and variations, or of the property's own type.
+    protected virtual async Task<IList<string>> GetSameNameOwnersAsync(CatalogDraft draft, Property property, bool onItems)
+    {
+        var sameName = (await propertyService.GetAllCatalogPropertiesAsync(draft.Catalog.Id))
+            .Where(x => !x.Id.EqualsIgnoreCase(property.Id) && x.Name.EqualsIgnoreCase(property.Name))
+            .Where(x => onItems ? x.Type is PropertyType.Product or PropertyType.Variation : x.Type == property.Type)
+            .ToList();
+        var owners = new List<string>();
+
+        foreach (var categoryId in sameName.Select(x => x.CategoryId))
+        {
+            var owner = string.IsNullOrEmpty(categoryId) ? draft.Root : await draftTree.FindByIdAsync(draft, categoryId);
+            owners.Add(owner == null ? "another category of this catalog" : draftTree.Describe(draft, owner));
+        }
+
+        return owners;
+    }
+
     // An existing property the request names with another definition: setup_catalog leaves it as it is, and says how it
     // differs.
     protected virtual async Task<string> GetDefinitionWarningAsync(CatalogDraft draft, CatalogDraftCategory node, CatalogDraftCategory owner, Property existing,
         CatalogSetupProperty request)
     {
         var language = GetLanguage(draft);
+        var differences = new List<string>();
+        differences.AddRange(GetFieldDifferences(existing, request));
+
+        if (!string.IsNullOrWhiteSpace(request.DisplayName) && !string.Equals(GetDisplayName(existing, language), request.DisplayName.Trim(), StringComparison.Ordinal))
+        {
+            differences.Add($"display_name '{GetDisplayName(existing, language)}'");
+        }
+
+        differences.AddRange(await GetValueDifferencesAsync(existing, request));
+
+        if (differences.Count == 0)
+        {
+            return null;
+        }
+
+        var where = owner == node
+            ? $"Property '{existing.Name}' of {draftTree.Describe(draft, node)}"
+            : $"Property '{existing.Name}', which {draftTree.Describe(draft, node)} inherits from {draftTree.Describe(draft, owner)},";
+
+        return $"{where} exists with {JoinWords(differences)}; setup_catalog leaves it as it is. apply_catalog_changes change_property changes its " +
+            "display name, required and values.";
+    }
+
+    // The request's type, applies_to, required and multivalue that differ from the existing property's, each by the value it
+    // has.
+    protected virtual IList<string> GetFieldDifferences(Property existing, CatalogSetupProperty request)
+    {
         var differences = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(request.Type) && ParseValueType(request.Type) != existing.ValueType)
@@ -983,39 +1049,31 @@ public class CatalogChangePlanner(
             differences.Add($"multivalue {existing.Multivalue.ToString().ToLowerInvariant()}");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.DisplayName) && !string.Equals(GetDisplayName(existing, language), request.DisplayName.Trim(), StringComparison.Ordinal))
-        {
-            differences.Add($"display_name '{GetDisplayName(existing, language)}'");
-        }
+        return differences;
+    }
 
+    // How the request's dictionary values differ from the existing property's: it has no dictionary, or misses some of them.
+    protected virtual async Task<IList<string>> GetValueDifferencesAsync(Property existing, CatalogSetupProperty request)
+    {
         var values = ReadValues(request.Values, existing.Name);
 
         if (values.Count > 0 && !existing.Dictionary)
         {
-            differences.Add("no dictionary values");
+            return ["no dictionary values"];
         }
-        else if (values.Count > 0 && existing.Id != null)
+
+        if (values.Count > 0 && existing.Id != null)
         {
             var items = await GetDictionaryItemsAsync(existing.Id);
             var missing = values.Where(x => !items.Any(item => item.Alias.EqualsIgnoreCase(x))).ToList();
 
             if (missing.Count > 0)
             {
-                differences.Add($"no values {ListValues(missing)}");
+                return [$"no values {ListValues(missing)}"];
             }
         }
 
-        if (differences.Count == 0)
-        {
-            return null;
-        }
-
-        var where = owner == node
-            ? $"Property '{existing.Name}' of {draftTree.Describe(draft, node)}"
-            : $"Property '{existing.Name}', which {draftTree.Describe(draft, node)} inherits from {draftTree.Describe(draft, owner)},";
-
-        return $"{where} exists with {JoinWords(differences)}; setup_catalog leaves it as it is. apply_catalog_changes change_property changes its " +
-            "display name, required and values.";
+        return [];
     }
 
     // The property's rules, as PropertyService checks them on save.
@@ -1143,7 +1201,7 @@ public class CatalogChangePlanner(
 
     protected virtual PropertyValueType ParseValueType(string type)
     {
-        return (type?.Trim().ToLowerInvariant() ?? string.Empty) switch
+        return NormalizeName(type) switch
         {
             "short_text" or "" => PropertyValueType.ShortText,
             "long_text" => PropertyValueType.LongText,
@@ -1158,12 +1216,18 @@ public class CatalogChangePlanner(
 
     protected virtual PropertyType ParseAppliesTo(string appliesTo)
     {
-        return (appliesTo?.Trim().ToLowerInvariant() ?? string.Empty) switch
+        return NormalizeName(appliesTo) switch
         {
             "product" or "" => PropertyType.Product,
             "variation" => PropertyType.Variation,
             _ => throw new McpException($"applies_to '{appliesTo}' is not product or variation."),
         };
+    }
+
+    // A type or applies_to name as the parsers match it: trimmed, in lower case, and empty when left out.
+    protected static string NormalizeName(string name)
+    {
+        return name?.Trim().ToLowerInvariant() ?? string.Empty;
     }
 
     // Values as sent: trimmed, none empty, none twice ignoring case, none longer than the database keeps.

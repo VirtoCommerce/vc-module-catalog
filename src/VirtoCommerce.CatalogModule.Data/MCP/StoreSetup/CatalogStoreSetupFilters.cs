@@ -145,21 +145,8 @@ public class CatalogStoreSetupFilters(
     protected virtual async Task<AggregationProperty> CreateValueRowAsync(IList<string> errors, IList<Property> properties,
         IList<IBrowseFilter> current, CatalogStoreSetupFilter filter, string path)
     {
-        if (filter.Bounds != null || filter.Currency != null)
+        if (!CheckValueFilter(errors, filter, path))
         {
-            errors.Add($"{path}: a value filter takes property, values and size; bounds are for range and price_range, currency for price_range.");
-            return null;
-        }
-
-        if (filter.Size < 0)
-        {
-            errors.Add($"{path}: size is 0 or more.");
-            return null;
-        }
-
-        if (filter.Values?.Any(string.IsNullOrWhiteSpace) == true)
-        {
-            errors.Add($"{path}: values holds an empty value.");
             return null;
         }
 
@@ -173,9 +160,7 @@ public class CatalogStoreSetupFilters(
         }
 
         var row = GetCurrentRow(current, indexKey ?? property.Name, BrowseFilterConverter.AttributeType);
-        row.Values = filter.Values?.Count > 0 ? filter.Values.Select(x => x.Trim()).ToList() : null;
-        // Left out: the default size, which the conversion sets, or every value of an index field, as the back office offers it.
-        row.Size = filter.Size ?? (indexKey != null ? 0 : null);
+        SetValues(row, filter, isIndexField: indexKey != null);
 
         if (property != null)
         {
@@ -183,6 +168,38 @@ public class CatalogStoreSetupFilters(
         }
 
         return row;
+    }
+
+    // The fields a value filter takes: property, values and size; no empty value, and no size below 0.
+    protected virtual bool CheckValueFilter(IList<string> errors, CatalogStoreSetupFilter filter, string path)
+    {
+        if (filter.Bounds != null || filter.Currency != null)
+        {
+            errors.Add($"{path}: a value filter takes property, values and size; bounds are for range and price_range, currency for price_range.");
+            return false;
+        }
+
+        if (filter.Size < 0)
+        {
+            errors.Add($"{path}: size is 0 or more.");
+            return false;
+        }
+
+        if (filter.Values?.Any(string.IsNullOrWhiteSpace) == true)
+        {
+            errors.Add($"{path}: values holds an empty value.");
+            return false;
+        }
+
+        return true;
+    }
+
+    // A value filter's values and size. Left out: the default size, which the conversion sets, or every value of an index
+    // field, as the back office offers it.
+    protected virtual void SetValues(AggregationProperty row, CatalogStoreSetupFilter filter, bool isIndexField)
+    {
+        row.Values = filter.Values?.Count > 0 ? filter.Values.Select(x => x.Trim()).ToList() : null;
+        row.Size = filter.Size ?? (isIndexField ? 0 : null);
     }
 
     // A range filter on a number, integer or measure property.
