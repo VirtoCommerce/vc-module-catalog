@@ -51,6 +51,19 @@ public class VirtualCatalogToolsTests
             "catalog:update", "catalog:delete", "catalog:categories:create", "catalog:categories:link", "catalog:products:link"]);
     }
 
+    // A builder of V only: every catalog permission it needs, limited to V.
+    private static McpTestUser BuilderOfV()
+    {
+        var user = McpTestUser.Create("builder-of-v").WithPermissions("catalog:access", "store:read");
+
+        foreach (var permission in CatalogReadPermissions.Concat(["catalog:update", "catalog:categories:delete"]))
+        {
+            user.WithScopedPermission(permission, CatalogScope, CatalogV);
+        }
+
+        return user;
+    }
+
     [Fact]
     public async Task Tools_AreVisible_WithCatalogCreate_AndCatalogUpdate()
     {
@@ -690,6 +703,45 @@ public class VirtualCatalogToolsTests
             withProducts.Error);
         empty.EnsureSucceeded();
         Assert.DoesNotContain(data.Categories, x => x.Id == "v-deals");
+    }
+
+    // Removing an own category removes the links into it, which remove_link removes only with the delete permission on what
+    // a link brings in: a builder of V without catalog:categories:delete on the catalogs of the categories linked into
+    // Office (X's Printers, Y's Tools), or without catalog:products:delete on X for X-100 linked into Deals, is refused
+    // without naming them; with those permissions, or every permission granted globally, it passes.
+    [Fact]
+    public async Task Apply_RemovingAnOwnCategory_NeedsTheDeletePermissionOfWhatItsLinksBringIn()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Categories.Add(new Category { Id = "v-deals", Code = "deals", Name = "Deals", CatalogId = CatalogV, IsActive = true });
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = LaserPrinter, ListEntryType = nameof(CatalogProduct), CatalogId = CatalogV, CategoryId = "v-deals" });
+        await using var harness = CreateHarness(data);
+        object office = new { catalog_id = CatalogV, changes = new object[] { new { remove_category = new { category = "Office" } } } };
+        object deals = new { catalog_id = CatalogV, changes = new object[] { new { remove_category = new { category = "Deals" } } } };
+
+        // Act
+        var categoriesRefused = await RunAsync(harness, BuilderOfV(), Apply, office, dryRun: true);
+        var productsRefused = await RunAsync(harness, BuilderOfV(), Apply, deals, dryRun: true);
+        var categoriesAllowed = await RunAsync(harness, BuilderOfV().WithScopedPermission("catalog:categories:delete", CatalogScope, CatalogX, CatalogY), Apply,
+            office, dryRun: true);
+        var productsAllowed = await RunAsync(harness, BuilderOfV().WithScopedPermission("catalog:products:delete", CatalogScope, CatalogX), Apply, deals,
+            dryRun: true);
+        var globalOffice = await RunAsync(harness, VirtualBuilder(), Apply, office, dryRun: true);
+        var globalDeals = await RunAsync(harness, VirtualBuilder(), Apply, deals, dryRun: true);
+
+        // Assert
+        Assert.Equal(McpToolCallOutcome.Forbidden, categoriesRefused.Outcome);
+        Assert.Equal("Removing category 'Office' also removes the links of categories of other catalogs linked into it, which needs " +
+            "catalog:categories:delete on those categories, as remove_link does: your permission does not cover them.", categoriesRefused.Error);
+        Assert.Equal("Removing category 'Deals' also removes the links of products of other catalogs linked into it, which needs " +
+            "catalog:products:delete on those products, as remove_link does: your permission does not cover them.", productsRefused.Error);
+        Assert.DoesNotContain(Marker, categoriesRefused.Error);
+        categoriesAllowed.EnsureSucceeded();
+        productsAllowed.EnsureSucceeded();
+        globalOffice.EnsureSucceeded();
+        globalDeals.EnsureSucceeded();
+        Assert.Empty(data.Writes);
     }
 
     // REST refuses any move into a virtual catalog; an own category moves within its virtual catalog through the mover.

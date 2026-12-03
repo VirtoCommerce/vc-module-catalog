@@ -688,7 +688,8 @@ public class CatalogSetupToolsTests
             GetWarnings(result.EnsureSucceeded().Json));
     }
 
-    // V and Y are no catalogs B may read: their links go too, said once, neither named nor counted.
+    // V and Y are no catalogs B may read: their links go too, said once, neither named nor counted. B may delete Y's products,
+    // which removing the link of Y's Drill needs, as remove_link does.
     [Fact]
     public async Task ApplyCatalogChanges_RemovingACategory_BuilderOfX_CountsNoLinkOfACatalogItMayNotRead()
     {
@@ -696,15 +697,51 @@ public class CatalogSetupToolsTests
         var data = new CatalogToolsTestData();
         data.CategoryLinks.Add(new CategoryLink { ListEntryId = Drill, ListEntryType = nameof(CatalogProduct), CatalogId = CatalogX, CategoryId = PrintersX });
         await using var harness = CreateHarness(data);
+        var builder = McpTestUser.Create("builder-of-x").WithPermissions(["catalog:access", "store:read", .. GlobalPropertyPermissions])
+            .WithScopedPermission("catalog:products:delete", CatalogScope, CatalogY);
+        foreach (var permission in CatalogReadPermissions.Concat(BuildPermissions))
+        {
+            builder.WithScopedPermission(permission, CatalogScope, CatalogX);
+        }
 
         // Act
-        var result = await ApplyAsync(harness, BuilderOf(CatalogX), CatalogX, new object[] { new { remove_category = new { category = "Printers" } } });
+        var result = await ApplyAsync(harness, builder, CatalogX, new object[] { new { remove_category = new { category = "Printers" } } });
 
         // Assert
         var json = result.EnsureSucceeded().Json;
         Assert.Contains("It also deletes products or links of catalogs you may not read: they are not counted here.", GetWarnings(json));
         Assert.DoesNotContain("Virtual V", result.Text);
         AssertNoLeak(result);
+    }
+
+    // Removing a category removes the links of the products linked into it, which remove_link removes only with
+    // catalog:products:delete on the product's catalog: a builder of X with catalog:categories:delete but without it is
+    // refused for X's own X-200 linked into the empty Inkjet; with it, the removal passes.
+    [Fact]
+    public async Task ApplyCatalogChanges_RemovingACategory_NeedsTheProductsDeleteOfTheProductsLinkedIntoIt()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Categories.Add(new Category { Id = "x-inkjet", Code = "inkjet", Name = "Inkjet", CatalogId = CatalogX, ParentId = PrintersX, IsActive = true });
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = OldPrinter, ListEntryType = nameof(CatalogProduct), CatalogId = CatalogX, CategoryId = "x-inkjet" });
+        await using var harness = CreateHarness(data);
+        var remover = McpTestUser.Create("category-remover-of-x").WithPermissions("catalog:access", "store:read");
+        foreach (var permission in CatalogReadPermissions.Concat(["catalog:update", "catalog:categories:delete"]))
+        {
+            remover.WithScopedPermission(permission, CatalogScope, CatalogX);
+        }
+
+        object[] changes = [new { remove_category = new { category = "Printers > Inkjet" } }];
+
+        // Act
+        var refused = await ApplyAsync(harness, remover, CatalogX, changes);
+        var allowed = await ApplyAsync(harness, remover.WithScopedPermission("catalog:products:delete", CatalogScope, CatalogX), CatalogX, changes);
+
+        // Assert
+        Assert.Equal("Your catalog:products:delete permission does not cover catalog 'Office X': removing category 'Printers > Inkjet' removes the " +
+            "links of its products linked into it, which needs it, as remove_link does.", refused.Error);
+        allowed.EnsureSucceeded();
+        Assert.Empty(data.Writes);
     }
 
     // A category removed earlier in the call is gone for the changes after it, by id too; its name is free again.

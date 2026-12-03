@@ -431,9 +431,25 @@ public class CatalogChangePlanner(
 
         // The removal deletes every product filed under the categories, whatever its catalog, and REST checks only the
         // categories: each catalog's products need their delete permission.
-        foreach (var catalogId in loss.Products.Keys.Concat(loss.Variations.Keys).Distinct(StringComparer.OrdinalIgnoreCase))
+        var productCatalogIds = loss.Products.Keys.Concat(loss.Variations.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        foreach (var catalogId in productCatalogIds)
         {
             change.Permissions.Add(CreateProductsDeleteNeed(plan.Draft, label, catalogId));
+        }
+
+        // It also deletes the links into the categories, which remove_link removes only with the delete permission on what a
+        // link links: catalog:categories:delete on the catalog of each category linked in, catalog:products:delete on the
+        // catalog of each product linked in. The category's own delete permission covers its own catalog's categories and
+        // the links out of the categories; a catalog whose products need their delete permission above is not asked again.
+        foreach (var catalogId in loss.LinksIn.Keys.Where(x => !x.EqualsIgnoreCase(plan.Draft.Catalog.Id)))
+        {
+            change.Permissions.Add(CreateLinkedCategoriesDeleteNeed(plan.Draft, label, catalogId));
+        }
+
+        foreach (var catalogId in loss.ProductLinks.Keys.Where(x => !productCatalogIds.ContainsIgnoreCase(x)))
+        {
+            change.Permissions.Add(CreateLinkedProductsDeleteNeed(plan.Draft, label, catalogId));
         }
 
         node.IsRemoved = true;
@@ -1270,6 +1286,33 @@ public class CatalogChangePlanner(
                 "filed under it."
             : $"Removing {label} also deletes products of other catalogs filed under it, which your {CatalogPermissions.ProductsDelete} permission " +
                 "does not cover.");
+    }
+
+    // A placeholder category of another catalog, whose categories are linked into a removed category: the removal deletes
+    // their links, as remove_link does with catalog:categories:delete on the linked category. The refusal names no catalog,
+    // which the user may not read.
+    protected virtual CatalogPermissionNeed CreateLinkedCategoriesDeleteNeed(CatalogDraft draft, string label, string catalogId)
+    {
+        var category = AbstractTypeFactory<Category>.TryCreateInstance();
+        category.CatalogId = catalogId;
+
+        return CreateNeed(CatalogPermissions.CategoriesDelete, category,
+            $"Removing {label} also removes the links of categories of other catalogs linked into it, which needs {CatalogPermissions.CategoriesDelete} " +
+            "on those categories, as remove_link does: your permission does not cover them.");
+    }
+
+    // A placeholder product of the catalog whose products are linked into a removed category: the removal deletes their links,
+    // as remove_link does with catalog:products:delete on the linked product.
+    protected virtual CatalogPermissionNeed CreateLinkedProductsDeleteNeed(CatalogDraft draft, string label, string catalogId)
+    {
+        var product = AbstractTypeFactory<CatalogProduct>.TryCreateInstance();
+        product.CatalogId = catalogId;
+
+        return CreateNeed(CatalogPermissions.ProductsDelete, product, catalogId.EqualsIgnoreCase(draft.Catalog.Id)
+            ? $"Your {CatalogPermissions.ProductsDelete} permission does not cover catalog '{draft.Catalog.Name}': removing {label} removes the links of " +
+                "its products linked into it, which needs it, as remove_link does."
+            : $"Removing {label} also removes the links of products of other catalogs linked into it, which needs {CatalogPermissions.ProductsDelete} " +
+                "on those products, as remove_link does: your permission does not cover them.");
     }
 
     protected virtual CatalogPermissionNeed CreatePropertyNeed(Property property)
