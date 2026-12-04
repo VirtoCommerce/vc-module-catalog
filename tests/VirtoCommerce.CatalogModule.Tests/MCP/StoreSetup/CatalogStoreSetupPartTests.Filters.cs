@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
@@ -11,17 +12,21 @@ using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 using VirtoCommerce.CatalogModule.Data.Search.BrowseFilters;
 using VirtoCommerce.MCP.Core;
+using VirtoCommerce.MCP.Testing;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.StoreModule.Core.Model;
 using Xunit;
 
 namespace VirtoCommerce.CatalogModule.Tests.MCP.StoreSetup;
 
-// The storefront's filters in Catalog's section: the store's filters are kept by the module's browse filter service in
-// the store's settings, so these tests read and save them as the back office does.
+// The storefront's filters, Catalog's filters part of a store's setup: the store's filters are kept by the module's browse
+// filter service in the store's settings, so these tests read and save them as the back office does. Where the catalog
+// section takes part, Store's order is kept (TestStoreSetup): the catalog part plans and applies before this one.
 public partial class CatalogStoreSetupPartTests
 {
     private const string NoMore = "Each property and each currency has one filter.";
+    private const string FiltersRead = "catalog:BrowseFilters:Read";
+    private const string FiltersUpdate = "catalog:BrowseFilters:Update";
 
     // The section's filters as the agent reads them.
     [Fact]
@@ -39,7 +44,7 @@ public partial class CatalogStoreSetupPartTests
             new PriceRangeFilter { Currency = "USD", Order = 5, Values = [new RangeFilterValue { Lower = "0", Upper = "100", IncludeLower = false }, new RangeFilterValue { Lower = "100" }] });
 
         //Act
-        var state = (CatalogStoreSetupSection)await CreatePart().GetStateAsync(CreateStore());
+        var state = (CatalogStoreSetupFiltersSection)await CreateFiltersPart().GetStateAsync(CreateStore());
 
         //Assert
         Assert.Equal("""
@@ -64,7 +69,7 @@ public partial class CatalogStoreSetupPartTests
         await SaveFiltersAsync(CreateStore(), keys.Select((x, i) => (IBrowseFilter)new AttributeFilter { Key = x, Order = i }).ToArray());
 
         //Act
-        var state = (CatalogStoreSetupSection)await CreatePart().GetStateAsync(CreateStore());
+        var state = (CatalogStoreSetupFiltersSection)await CreateFiltersPart().GetStateAsync(CreateStore());
 
         //Assert
         Assert.Equal(keys, state.Filters.Select(x => x.Property));
@@ -76,17 +81,16 @@ public partial class CatalogStoreSetupPartTests
     public async Task AFilterTheConverterMakesNoRowOf_IsLeftOut()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         var browseFilterService = new Mock<IBrowseFilterService>();
         browseFilterService
             .Setup(x => x.GetStoreAggregationsAsync(It.IsAny<string>()))
             .ReturnsAsync(new List<IBrowseFilter> { new AttributeFilter { Key = "Brand", FacetSize = 25 }, new OwnKindFilter { Key = "Rating", Order = 1 } });
-        var part = CreatePart(CreateStoreFilters(browseFilterService.Object));
+        var part = CreateFiltersPart(browseFilterService.Object);
 
         //Act
-        var state = (CatalogStoreSetupSection)await part.GetStateAsync(CreateStore());
-        var plan = (CatalogStoreSetupPlan)await part.PlanAsync(CreateContext(CreateStore()), new CatalogStoreSetupSection
+        var state = (CatalogStoreSetupFiltersSection)await part.GetStateAsync(CreateStore());
+        var plan = (CatalogStoreSetupFiltersPlan)await part.PlanAsync(CreateContext(CreateStore()), new CatalogStoreSetupFiltersSection
         {
             Filters = [new CatalogStoreSetupFilter { Property = "Brand" }, new CatalogStoreSetupFilter { Property = "Color" }],
         });
@@ -97,6 +101,8 @@ public partial class CatalogStoreSetupPartTests
         Assert.Equal("""[{"type":"value","property":"Brand","size":25}]""", ToJson(Assert.Single(plan.Changes).From));
     }
 
+    // A store whose filters were never saved shows none, and that state sent back changes nothing; a filters section needs
+    // both permissions all the same, as Store refuses a section the user may not change.
     [Fact]
     public async Task GetStateAsync_AStoreWithoutFilters_HasNone()
     {
@@ -104,10 +110,14 @@ public partial class CatalogStoreSetupPartTests
         _stores.Add(CreateStore());
 
         //Act
-        var state = (CatalogStoreSetupSection)await CreatePart().GetStateAsync(CreateStore());
+        var state = (CatalogStoreSetupFiltersSection)await CreateFiltersPart().GetStateAsync(CreateStore());
+        var repeat = await CreateFiltersPart().PlanAsync(CreateContext(CreateStore()), state);
 
         //Assert
         Assert.Null(state.Filters);
+        Assert.Equal("{}", ToJson(state));
+        Assert.Empty(repeat.Changes);
+        Assert.Equal([FiltersRead, FiltersUpdate], repeat.RequiredPermissions);
     }
 
     // A store saved without a catalog shows its filters as they are.
@@ -120,7 +130,7 @@ public partial class CatalogStoreSetupPartTests
         await SaveFiltersAsync(store, new AttributeFilter { Key = "Color", FacetSize = 25 });
 
         //Act
-        var state = (CatalogStoreSetupSection)await CreatePart().GetStateAsync(store);
+        var state = (CatalogStoreSetupFiltersSection)await CreateFiltersPart().GetStateAsync(store);
 
         //Assert
         Assert.Equal("Color", Assert.Single(state.Filters).Property);
@@ -132,7 +142,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_Filters_AreTheCompleteList_InOrder_ShownBeforeAndAfter()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         await SaveFiltersAsync(CreateStore(), new AttributeFilter { Key = "Brand", FacetSize = 25 });
         var store = CreateStore();
@@ -155,14 +164,15 @@ public partial class CatalogStoreSetupPartTests
             [{"type":"value","property":"Color","values":["Blue","red"],"size":25},{"type":"value","property":"Brand","size":25},{"type":"range","property":"Length","bounds":[10,20.5]},{"type":"price_range","bounds":[0,100],"currency":"USD"}]
             """, ToJson(change.To));
         Assert.Equal([("Color", 0), ("Brand", 1), ("Length", 2), ("price", 3)], plan.Filters.Select(x => (x.Key, x.Order)));
-        // It shows the store's catalog and its filters, and changes the filters.
-        Assert.Equal(["catalog:read", "catalog:BrowseFilters:Read", "catalog:BrowseFilters:Update"], plan.RequiredPermissions);
+        // It shows the store's filters and changes them.
+        Assert.Equal([FiltersRead, FiltersUpdate], plan.RequiredPermissions);
         Assert.Empty(_saves);
         Assert.Equal(["Brand"], (await GetFiltersAsync()).Select(x => x.Key));
     }
 
-    // Applying saves the filters into the store's settings through the store service, after the catalog's changes; the
-    // filters per language follow the store's languages. The state sent back plans nothing.
+    // Applying saves the filters into the store's settings through the store service, after the catalog part's changes,
+    // as Store applies the parts; the filters per language follow the store's languages. The state sent back plans nothing,
+    // and still needs both permissions, as any filters section does.
     [Fact]
     public async Task ApplyAsync_SavesTheFilters_AfterTheCatalog_AndTheStateSentBackPlansNothing()
     {
@@ -172,22 +182,18 @@ public partial class CatalogStoreSetupPartTests
         var store = CreateStore();
         store.Languages = ["de-DE", "en-US"];
         _stores.Add(store.CloneTyped());
-        var context = CreateContext(store);
-        var plan = await CreatePart().PlanAsync(context, new CatalogStoreSetupSection
-        {
-            Filters = [new CatalogStoreSetupFilter { Property = "Description" }, new CatalogStoreSetupFilter { Property = "Brand", Size = 10 }],
-        });
+        var sections = CreateSections(new CatalogStoreSetupSection(), new CatalogStoreSetupFilter { Property = "Description" }, new CatalogStoreSetupFilter { Property = "Brand", Size = 10 });
 
         //Act
-        await CreatePart().ApplyAsync(context, plan);
-        var state = (CatalogStoreSetupSection)await CreatePart().GetStateAsync(_stores[0]);
-        var repeat = await CreatePart().PlanAsync(CreateContext(_stores[0].CloneTyped()), state);
+        await CreateStoreSetup().RunAsync(StoreSetupManager(), store, sections, dryRun: false);
+        var state = (CatalogStoreSetupFiltersSection)await CreateFiltersPart().GetStateAsync(_stores[0]);
+        var repeat = await CreateFiltersPart().PlanAsync(CreateContext(_stores[0].CloneTyped()), state);
 
         //Assert
         Assert.Equal(["catalog eu-catalog", "store eu-store"], _saves);
         Assert.Equal([("Description", 0), ("Description_de-de", 1), ("Description_en-us", 2), ("Brand", 3)], (await GetFiltersAsync()).Select(x => (x.Key, x.Order)));
         Assert.Empty(repeat.Changes);
-        Assert.Equal(["catalog:read", "catalog:BrowseFilters:Read"], repeat.RequiredPermissions);
+        Assert.Equal([FiltersRead, FiltersUpdate], repeat.RequiredPermissions);
     }
 
     // A new store's filters are saved after its new catalog, into the store basics saved before.
@@ -197,19 +203,17 @@ public partial class CatalogStoreSetupPartTests
         //Arrange
         var store = CreateNewStore();
         store.Currencies = ["EUR"];
-        var context = CreateContext(store, isNewStore: true);
-        var plan = await CreatePart().PlanAsync(context, new CatalogStoreSetupSection
-        {
-            Name = "EU catalog",
-            Filters = [new CatalogStoreSetupFilter { Property = "__OUTLINE_named" }, new CatalogStoreSetupFilter { Type = "price_range", Currency = "EUR", Bounds = [50] }],
-        });
-        _stores.Add(context.Store.CloneTyped());
+        // Basics saves a new store's row before Catalog's parts apply.
+        _stores.Add(store.CloneTyped());
+        var sections = CreateSections(new CatalogStoreSetupSection { Name = "EU catalog" },
+            new CatalogStoreSetupFilter { Property = "__OUTLINE_named" }, new CatalogStoreSetupFilter { Type = "price_range", Currency = "EUR", Bounds = [50] });
 
         //Act
-        await CreatePart().ApplyAsync(context, plan);
+        var context = await CreateStoreSetup().RunAsync(StoreSetupManager(), store, sections, isNewStore: true, dryRun: false);
 
         //Assert
-        Assert.Equal(["catalog:create", "catalog:read", "catalog:BrowseFilters:Read", "catalog:BrowseFilters:Update"], plan.RequiredPermissions);
+        Assert.Equal(["catalog:create", "catalog:read"], context.Plans[CatalogStoreSetupPart.PartName].RequiredPermissions);
+        Assert.Equal([FiltersRead, FiltersUpdate], context.Plans[CatalogStoreSetupFiltersPart.PartName].RequiredPermissions);
         Assert.Equal([$"catalog {context.Store.Catalog}", "store new-store"], _saves);
         var filters = await GetFiltersAsync("new-store");
         var outline = Assert.IsType<AttributeFilter>(filters[0]);
@@ -219,8 +223,7 @@ public partial class CatalogStoreSetupPartTests
         Assert.Equal(["under-50", "over-50"], price.Values.Select(x => x.Id));
     }
 
-    // A store whose catalog is missing takes filters that need no property, and applying saves them though the catalog's
-    // part has nothing to save.
+    // A store whose catalog is missing takes filters that need no property, and applying saves them.
     [Fact]
     public async Task ApplyAsync_AStoreWhoseCatalogIsMissing_SavesFiltersThatNeedNoProperty()
     {
@@ -229,13 +232,13 @@ public partial class CatalogStoreSetupPartTests
         store.Currencies = ["USD"];
         _stores.Add(store.CloneTyped());
         var context = CreateContext(store);
-        var plan = await CreatePart().PlanAsync(context, new CatalogStoreSetupSection
+        var plan = await CreateFiltersPart().PlanAsync(context, new CatalogStoreSetupFiltersSection
         {
             Filters = [new CatalogStoreSetupFilter { Type = "price_range", Currency = "USD", Bounds = [10] }],
         });
 
         //Act
-        await CreatePart().ApplyAsync(context, plan);
+        await CreateFiltersPart().ApplyAsync(context, plan);
 
         //Assert
         Assert.Empty(plan.Errors);
@@ -248,13 +251,12 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_AnEmptyList_RemovesEveryFilter()
     {
         //Arrange
-        AddEuCatalog();
         await SaveFiltersAsync(CreateStore(), new AttributeFilter { Key = "Brand", FacetSize = 25 });
         var context = CreateContext(CreateStore());
 
         //Act
-        var plan = (CatalogStoreSetupPlan)await CreatePart().PlanAsync(context, new CatalogStoreSetupSection { Filters = [] });
-        await CreatePart().ApplyAsync(context, plan);
+        var plan = (CatalogStoreSetupFiltersPlan)await CreateFiltersPart().PlanAsync(context, new CatalogStoreSetupFiltersSection { Filters = [] });
+        await CreateFiltersPart().ApplyAsync(context, plan);
 
         //Assert
         var change = Assert.Single(plan.Changes);
@@ -267,7 +269,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_AnEmptyList_ForAStoreWithoutFilters_ChangesNothing()
     {
         //Arrange
-        AddEuCatalog();
         _stores.Add(CreateStore());
 
         //Act
@@ -276,7 +277,7 @@ public partial class CatalogStoreSetupPartTests
         //Assert
         Assert.Empty(plan.Changes);
         Assert.Null(plan.Filters);
-        Assert.Equal(["catalog:read", "catalog:BrowseFilters:Read"], plan.RequiredPermissions);
+        Assert.Equal([FiltersRead, FiltersUpdate], plan.RequiredPermissions);
     }
 
     // A value filter's size: left out, the default size, or every value of an index field; sent, as sent. Values left
@@ -285,7 +286,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_AValueFilter_GetsItsSize_AndAnIndexFieldShowsEveryValue()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
 
         //Act
@@ -314,7 +314,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_AValueFilter_KeepsTheBackOfficesSettings()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         await SaveFiltersAsync(CreateStore(), new AttributeFilter
         {
@@ -334,7 +333,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_AFilterOfAnotherKind_StartsAfresh()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         await SaveFiltersAsync(CreateStore(), new AttributeFilter { Key = "Length", FacetSize = 25, TermValuesSortingType = "NameAscending", IndexFieldName = "len" });
 
@@ -352,7 +350,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_APropertyInSeveralLanguages_GetsAFilterPerLanguageOfTheStore()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         var store = CreateStore();
         store.Languages = ["de-DE", "en-US"];
@@ -371,7 +368,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_ARange_OnANumberIntegerOrMeasureProperty()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
 
         //Act
@@ -401,12 +397,11 @@ public partial class CatalogStoreSetupPartTests
     public async Task ARangeBoundBelowATenThousandth_IsShownAndPlanned()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         await SaveFiltersAsync(CreateStore(), new RangeFilter { Key = "Length", Values = [new RangeFilterValue { Upper = "0.00005" }, new RangeFilterValue { Lower = "0.00005" }] });
 
         //Act
-        var state = (CatalogStoreSetupSection)await CreatePart().GetStateAsync(CreateStore());
+        var state = (CatalogStoreSetupFiltersSection)await CreateFiltersPart().GetStateAsync(CreateStore());
         var plan = await PlanFiltersAsync(CreateStore(), new CatalogStoreSetupFilter { Type = "range", Property = "Length", Bounds = [0.00005m, 1] });
 
         //Assert
@@ -423,7 +418,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_ARangeOnAMeasure_KeepsTheUnitTheBackOfficeSet(string unit, string indexFieldName, string warning)
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         await SaveFiltersAsync(CreateStore(), new RangeFilter
         {
@@ -443,7 +437,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_ARangeOnAText_IsRefused()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
 
         //Act
@@ -462,7 +455,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_ARangeWithoutAscendingBounds_IsRefused(string bounds, string error)
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
 
         //Act
@@ -479,7 +471,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_ARangeWithAValueFiltersField_IsRefused(string field)
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         var filter = new CatalogStoreSetupFilter { Type = "range", Property = "Length", Bounds = [1] };
         SetField(filter, field);
@@ -499,7 +490,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_APriceRangeInACurrencyTheStoreHasNot_IsRefused(string currency, string currencies, string error)
     {
         //Arrange
-        AddEuCatalog();
         var store = CreateStore();
         store.Currencies = currencies.Split(',', System.StringSplitOptions.RemoveEmptyEntries);
 
@@ -514,7 +504,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_APriceRangeBelowZero_IsRefused()
     {
         //Arrange
-        AddEuCatalog();
         var store = CreateStore();
         store.Currencies = ["USD"];
 
@@ -532,7 +521,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_APriceRangeWithAPropertyFiltersField_IsRefused(string field)
     {
         //Arrange
-        AddEuCatalog();
         var store = CreateStore();
         store.Currencies = ["USD"];
         var filter = new CatalogStoreSetupFilter { Type = "price_range", Currency = "USD", Bounds = [10] };
@@ -554,7 +542,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_AValueFilterWithAnotherFiltersField_OrAWrongValue_IsRefused(string field, string error)
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         var filter = new CatalogStoreSetupFilter { Property = "Color" };
         SetField(filter, field);
@@ -571,7 +558,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_APropertyTheCatalogHasNot_IsRefused_WithTheCatalogsProperties()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         _properties[CatalogId].AddRange([new Property { Name = "brand" }, new Property { Name = "material" }]);
 
@@ -588,7 +574,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_APropertyTheCatalogHasNot_NamesAtMost50OfItsProperties(int count, string more)
     {
         //Arrange
-        AddEuCatalog();
         _properties[CatalogId] = Enumerable.Range(1, count).Select(x => new Property { Name = $"P{x:00}" }).ToList();
 
         //Act
@@ -599,23 +584,22 @@ public partial class CatalogStoreSetupPartTests
         Assert.Equal([$"filters[0]: 'Colour' is not a product or variation property of the store's catalog. Its properties: {expected}{more}."], plan.Errors);
     }
 
-    // A new catalog has no properties yet, even one created again under the id of a catalog that had some.
+    // A new catalog has no properties yet, even one created again under the id of a catalog that had some: the catalog
+    // section of the same call creates it before the filters are checked.
     [Fact]
     public async Task PlanAsync_ACatalogCreatedAgain_HasNoPropertyForAFilter()
     {
         //Arrange
         AddProperties();
+        var sections = CreateSections(new CatalogStoreSetupSection { Name = "EU catalog" }, new CatalogStoreSetupFilter { Property = "Brand" });
 
         //Act
-        var plan = (CatalogStoreSetupPlan)await CreatePart().PlanAsync(CreateContext(CreateStore()), new CatalogStoreSetupSection
-        {
-            Name = "EU catalog",
-            Filters = [new CatalogStoreSetupFilter { Property = "Brand" }],
-        });
+        var context = await CreateStoreSetup().RunAsync(StoreSetupManager(), CreateStore(), sections);
 
         //Assert
-        Assert.True(plan.IsNewCatalog);
-        Assert.Equal(["filters[0]: 'Brand' is not a product or variation property of the store's catalog. It has none."], plan.Errors);
+        Assert.True(((CatalogStoreSetupPlan)context.Plans[CatalogStoreSetupPart.PartName]).IsNewCatalog);
+        Assert.Equal(["filters[0]: 'Brand' is not a product or variation property of the store's catalog. It has none."],
+            context.Plans[CatalogStoreSetupFiltersPart.PartName].Errors);
     }
 
     // A property's type says what it applies to, not where it is declared: product and variation properties declared on
@@ -624,7 +608,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_PropertiesDeclaredOnACategory_AreFilters()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
 
         //Act
@@ -643,7 +626,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_APropertyThatAppliesToCategoriesOrTheCatalog_IsRefused(string property, string start)
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
 
         //Act
@@ -657,7 +639,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_AFilterOfAnUnknownType_OrNone_IsRefused()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
 
         //Act
@@ -672,7 +653,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_TheSameFilterTwice_IsRefused()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         var store = CreateStore();
         store.Currencies = ["USD"];
@@ -693,7 +673,6 @@ public partial class CatalogStoreSetupPartTests
     public async Task PlanAsync_RefusedFilters_AreAllListed_AndPlanNothing()
     {
         //Arrange
-        AddEuCatalog();
         AddProperties();
         await SaveFiltersAsync(CreateStore(), new AttributeFilter { Key = "Brand", FacetSize = 25 });
 
@@ -709,66 +688,133 @@ public partial class CatalogStoreSetupPartTests
         Assert.StartsWith("filters[2]: type 'slider'", plan.Errors[1]);
         Assert.Null(plan.Filters);
         Assert.Empty(plan.Changes);
-        Assert.Equal(["catalog:read", "catalog:BrowseFilters:Read"], plan.RequiredPermissions);
+        Assert.Equal([FiltersRead, FiltersUpdate], plan.RequiredPermissions);
     }
 
-    // A catalog the plan refuses leaves the filters unchecked.
+    // A catalog section the catalog part refuses leaves the filters unchecked: its errors refuse the call, and the filters
+    // would be checked against a catalog the call does not leave.
     [Fact]
     public async Task PlanAsync_ACatalogRefused_LeavesTheFiltersUnchecked()
     {
         //Arrange
         AddEuCatalog();
+        var sections = CreateSections(new CatalogStoreSetupSection { Id = "missing" }, new CatalogStoreSetupFilter { Property = "Colour" });
 
         //Act
-        var plan = await CreatePart().PlanAsync(CreateContext(CreateStore()), new CatalogStoreSetupSection
-        {
-            Id = "missing",
-            Filters = [new CatalogStoreSetupFilter { Property = "Colour" }],
-        });
+        var context = await CreateStoreSetup().RunAsync(StoreSetupManager(), CreateStore(), sections);
 
         //Assert
-        Assert.Equal(["Catalog 'missing' does not exist. get_store_setup_options lists the catalogs."], plan.Errors);
-        Assert.Equal(["catalog:read"], plan.RequiredPermissions);
+        var catalogPlan = context.Plans[CatalogStoreSetupPart.PartName];
+        Assert.Equal(["Catalog 'missing' does not exist. get_store_setup_options lists the catalogs."], catalogPlan.Errors);
+        Assert.Equal(["catalog:read"], catalogPlan.RequiredPermissions);
+        var filtersPlan = context.Plans[CatalogStoreSetupFiltersPart.PartName];
+        Assert.Empty(filtersPlan.Errors);
+        Assert.Empty(filtersPlan.Changes);
+        Assert.Equal([FiltersRead, FiltersUpdate], filtersPlan.RequiredPermissions);
     }
 
-    // A switch checks the filters against the catalog the store switches to.
+    // Store plans the catalog part before the filters part, so the filters of a call that switches the store's catalog are
+    // checked against the catalog the store switches to.
     [Theory]
     [InlineData("Fabric", null)]
     [InlineData("Brand", "filters[0]: 'Brand' is not a product or variation property of the store's catalog. Its properties: Fabric.")]
     public async Task PlanAsync_ASwitch_ChecksTheFiltersAgainstTheNewCatalog(string property, string error)
     {
         //Arrange
-        AddEuCatalog();
-        AddProperties();
-        _saved[MainId] = new Catalog { Id = MainId, Name = "Main", Languages = [new CatalogLanguage { LanguageCode = "de-DE", IsDefault = true }] };
-        _properties[MainId] = [new Property { Name = "Fabric" }];
+        AddMainCatalog();
+        var sections = CreateSections(new CatalogStoreSetupSection { Id = MainId }, new CatalogStoreSetupFilter { Property = property });
 
         //Act
-        var plan = await CreatePart().PlanAsync(CreateContext(CreateStore()), new CatalogStoreSetupSection
-        {
-            Id = MainId,
-            Filters = [new CatalogStoreSetupFilter { Property = property }],
-        });
+        var context = await CreateStoreSetup().RunAsync(StoreSetupManager(), CreateStore(), sections);
 
         //Assert
-        Assert.Equal(error == null ? [] : [error], plan.Errors);
+        Assert.Empty(context.Plans[CatalogStoreSetupPart.PartName].Errors);
+        Assert.Equal(error == null ? [] : [error], context.Plans[CatalogStoreSetupFiltersPart.PartName].Errors);
     }
 
-    // The plan needs the filters' permissions even when an override plans them without calling base.
+    // One call switches the store to another catalog and sets filters of that catalog's properties: the switch is saved
+    // first, and the filters after it, into the store with its new catalog.
     [Fact]
-    public async Task PlanAsync_APlanFiltersOverrideThatSkipsBase_StillNeedsTheFiltersPermissions()
+    public async Task ApplyStoreSetup_SwitchesTheCatalog_AndSetsFiltersOfTheNewCatalog_InOneCall()
+    {
+        //Arrange
+        AddMainCatalog();
+        _stores.Add(CreateStore());
+        // The sections in either order: Store plans and applies the parts by name.
+        var sections = new Dictionary<string, object>
+        {
+            [CatalogStoreSetupFiltersPart.PartName] = new CatalogStoreSetupFiltersSection { Filters = [new CatalogStoreSetupFilter { Property = "fabric" }] },
+            [CatalogStoreSetupPart.PartName] = new CatalogStoreSetupSection { Id = MainId },
+        };
+
+        //Act
+        var context = await CreateStoreSetup().RunAsync(StoreSetupManager(), CreateStore(), sections, dryRun: false);
+
+        //Assert
+        Assert.All(context.Plans.Values, x => Assert.Empty(x.Errors));
+        Assert.Equal(["store eu-store", "store eu-store"], _saves);
+        Assert.Equal(MainId, _stores[0].Catalog);
+        Assert.Equal(["Fabric"], (await GetFiltersAsync()).Select(x => x.Key));
+    }
+
+    // get_store shows a part's state with the part's read permission: the filters with catalog:BrowseFilters:Read, which the
+    // back office's filters API asks for; catalog:read shows the catalog without them.
+    [Fact]
+    public async Task GetStore_ShowsTheFilters_OnlyWithBrowseFiltersRead()
     {
         //Arrange
         AddEuCatalog();
+        AddProperties();
+        await SaveFiltersAsync(CreateStore(), new AttributeFilter { Key = "Brand", FacetSize = 25 });
+        var catalogReader = McpTestUser.WithPermissions("catalog-reader", "catalog:read");
+        var filtersReader = McpTestUser.WithPermissions("filters-reader", "catalog:read", FiltersRead);
 
         //Act
-        var plan = await CreateBaseSkippingPart().PlanAsync(CreateContext(CreateStore()), new CatalogStoreSetupSection
-        {
-            Filters = [new CatalogStoreSetupFilter { Property = "Brand" }],
-        });
+        var withoutFilters = await CreateStoreSetup().GetStatesAsync(catalogReader, CreateStore());
+        var withFilters = await CreateStoreSetup().GetStatesAsync(filtersReader, CreateStore());
 
         //Assert
-        Assert.Equal(["catalog:read", "catalog:update", "catalog:BrowseFilters:Read", "catalog:BrowseFilters:Update"], plan.RequiredPermissions);
+        Assert.Equal("""{"id":"eu-catalog","name":"EU catalog"}""", ToJson(withoutFilters[CatalogStoreSetupPart.PartName]));
+        Assert.Equal($"Not shown: needs {FiltersRead}.", withoutFilters[CatalogStoreSetupFiltersPart.PartName]);
+        Assert.Equal("""{"filters":[{"type":"value","property":"Brand","size":25}]}""", ToJson(withFilters[CatalogStoreSetupFiltersPart.PartName]));
+    }
+
+    // apply_store_setup with the filters needs catalog:BrowseFilters:Update, which the back office's API needs to save
+    // them, and catalog:BrowseFilters:Read, as the preview shows the store's filters: Store refuses the section to a user
+    // without either before anything is shown, as it refuses any section the user may not change.
+    [Theory]
+    [InlineData(FiltersRead, FiltersUpdate)]
+    [InlineData(FiltersUpdate, FiltersRead)]
+    public async Task ApplyStoreSetup_TheFilters_NeedBothFiltersPermissions(string granted, string missing)
+    {
+        //Arrange
+        AddProperties();
+        _stores.Add(CreateStore());
+        var sections = new Dictionary<string, object>
+        {
+            [CatalogStoreSetupFiltersPart.PartName] = new CatalogStoreSetupFiltersSection { Filters = [new CatalogStoreSetupFilter { Property = "Brand" }] },
+        };
+        var user = McpTestUser.Create("filters-user").WithPermissions("catalog:read", granted);
+
+        //Act
+        var refused = await Assert.ThrowsAsync<McpForbiddenException>(() => CreateStoreSetup().RunAsync(user.ToPrincipal(), CreateStore(), sections, dryRun: false));
+        var allowed = await CreateStoreSetup().RunAsync(user.WithPermissions(missing).ToPrincipal(), CreateStore(), sections);
+
+        //Assert
+        Assert.Equal($"Your {missing} permission does not cover store 'eu-store'.", refused.Message);
+        Assert.Null(await GetFiltersAsync());
+        Assert.Single(allowed.Plans[CatalogStoreSetupFiltersPart.PartName].Changes);
+    }
+
+    // The permissions of the back office's filters screen, which Catalog registers no scope for: granted globally.
+    [Fact]
+    public void FiltersPart_Permissions_AreTheBackOfficesFiltersPermissions_GrantedGlobally()
+    {
+        //Act
+        var permissions = CreateFiltersPart().Permissions;
+
+        //Assert
+        Assert.Equal((FiltersRead, FiltersUpdate, FiltersUpdate, (string)null), (permissions.Read, permissions.Update, permissions.Create, permissions.ScopeType));
     }
 
     // get_store_setup_options shows the section's schema: the filters, each with its fields as the agent spells them.
@@ -776,12 +822,21 @@ public partial class CatalogStoreSetupPartTests
     public void Section_Schema_ShowsTheFilters_WithTheirFields()
     {
         //Act
-        var schema = AIJsonUtilities.CreateJsonSchema(typeof(CatalogStoreSetupSection), serializerOptions: McpSerialization.Options);
+        var schema = AIJsonUtilities.CreateJsonSchema(typeof(CatalogStoreSetupFiltersSection), serializerOptions: McpSerialization.Options);
 
         //Assert
         var filter = schema.GetProperty("properties").GetProperty("filters").GetProperty("items").GetProperty("properties");
         Assert.Equal(["type", "property", "values", "size", "bounds", "currency"], filter.EnumerateObject().Select(x => x.Name));
         Assert.StartsWith("value (the default)", filter.GetProperty("type").GetProperty("description").GetString());
+    }
+
+    // The catalog Main, which a store switches to, with its one property.
+    private void AddMainCatalog()
+    {
+        AddEuCatalog();
+        AddProperties();
+        _saved[MainId] = new Catalog { Id = MainId, Name = "Main", Languages = [new CatalogLanguage { LanguageCode = "de-DE", IsDefault = true }] };
+        _properties[MainId] = [new Property { Name = "Fabric" }];
     }
 
     // The EU catalog in the store's languages and more.
@@ -821,9 +876,25 @@ public partial class CatalogStoreSetupPartTests
         };
     }
 
-    private async Task<CatalogStoreSetupPlan> PlanFiltersAsync(Store store, params CatalogStoreSetupFilter[] filters)
+    private async Task<CatalogStoreSetupFiltersPlan> PlanFiltersAsync(Store store, params CatalogStoreSetupFilter[] filters)
     {
-        return (CatalogStoreSetupPlan)await CreatePart().PlanAsync(CreateContext(store), new CatalogStoreSetupSection { Filters = filters });
+        return (CatalogStoreSetupFiltersPlan)await CreateFiltersPart().PlanAsync(CreateContext(store), new CatalogStoreSetupFiltersSection { Filters = filters });
+    }
+
+    // A call's catalog section and filters section.
+    private static Dictionary<string, object> CreateSections(CatalogStoreSetupSection catalog, params CatalogStoreSetupFilter[] filters)
+    {
+        return new Dictionary<string, object>
+        {
+            [CatalogStoreSetupPart.PartName] = catalog,
+            [CatalogStoreSetupFiltersPart.PartName] = new CatalogStoreSetupFiltersSection { Filters = filters },
+        };
+    }
+
+    // A user who may read and change the catalog part and the filters part.
+    private static ClaimsPrincipal StoreSetupManager()
+    {
+        return McpTestUser.WithPermissions("store-setup-manager", "catalog:read", "catalog:update", "catalog:create", FiltersRead, FiltersUpdate);
     }
 
     // The store's filters as the back office saves them, for the store the store service then returns.

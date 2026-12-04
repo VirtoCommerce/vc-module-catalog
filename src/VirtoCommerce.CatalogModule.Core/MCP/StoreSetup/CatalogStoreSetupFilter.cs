@@ -3,9 +3,10 @@ using System.ComponentModel;
 
 namespace VirtoCommerce.CatalogModule.Core.MCP.StoreSetup;
 
-// One filter of the storefront's filter sidebar in Catalog's section of a store's setup: { "property": "Brand" },
-// { "property": "Screen size", "type": "range", "bounds": [24, 27, 32] } or { "type": "price_range", "currency": "USD",
-// "bounds": [50, 100, 250] }. The descriptions become the JSON schema that get_store_setup_options shows.
+// One filter of the storefront's filter sidebar in Catalog's filters section of a store's setup:
+// { "property": "Brand" }, { "property": "Screen size", "type": "range", "bounds": [24, 27, 32] } or
+// { "type": "price_range", "currency": "USD", "bounds": [50, 100, 250] }. The descriptions become the JSON schema that
+// get_store_setup_options shows.
 public class CatalogStoreSetupFilter
 {
     public const string ValueType = "value";

@@ -1,6 +1,4 @@
-using System.Collections.Generic;
 using System.Threading.Tasks;
-using VirtoCommerce.CatalogModule.Core.MCP.StoreSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
@@ -12,18 +10,17 @@ using VirtoCommerce.StoreModule.Core.Services;
 
 namespace VirtoCommerce.CatalogModule.Tests.MCP.StoreSetup;
 
-// A solution's catalog part whose overrides plan a new catalog, the languages a catalog gains, a rename and the filters
-// without calling the base methods, so they name no permission, not even catalog:read for the catalog they read. Each
-// sets what the apply reads: the catalog, IsNewCatalog, AddedLanguages or Filters, and the row.
+// A solution's catalog part whose overrides plan a new catalog, the languages a catalog gains and a rename without
+// calling the base methods, so they name no permission, not even catalog:read for the catalog they read. Each sets what
+// the apply reads: the catalog, IsNewCatalog or AddedLanguages, and the row.
 public class BaseSkippingCatalogStoreSetupPart(
     ICatalogService catalogService,
     ICatalogSearchService catalogSearchService,
     IStoreService storeService,
     IStoreSearchService storeSearchService,
     IStoreSetupFindings setupFindings,
-    StorefrontProductIndex storefrontIndex,
-    CatalogStoreSetupFilters storeFilters)
-    : CatalogStoreSetupPart(catalogService, catalogSearchService, storeService, storeSearchService, setupFindings, storefrontIndex, storeFilters)
+    StorefrontProductIndex storefrontIndex)
+    : CatalogStoreSetupPart(catalogService, catalogSearchService, storeService, storeSearchService, setupFindings, storefrontIndex)
 {
     protected override bool PlanNewCatalog(CatalogStoreSetupPlan plan, Store store, string name, string row)
     {
@@ -44,15 +41,6 @@ public class BaseSkippingCatalogStoreSetupPart(
             plan.AddedLanguages = missing;
             plan.AddChange(LanguagesField, null, missing);
         }
-    }
-
-    // The filters saved as sent, with their row.
-    protected override Task PlanFiltersAsync(CatalogStoreSetupPlan plan, Store store, IList<CatalogStoreSetupFilter> filters)
-    {
-        plan.Filters = [];
-        plan.AddChange(CatalogStoreSetupFilters.FiltersField, null, filters);
-
-        return Task.CompletedTask;
     }
 
     // An existing store's catalog renamed, as the base method renames it.

@@ -818,6 +818,22 @@ public partial class CatalogStoreSetupPartTests
         Assert.Equal((CatalogId, "EU catalog"), (state.Id, state.Name));
     }
 
+    // The store's filters are a part of their own, behind their own permissions: the catalog's state, which catalog:read
+    // shows, holds no filter.
+    [Fact]
+    public async Task GetStateAsync_HoldsNoFilter()
+    {
+        //Arrange
+        _saved[CatalogId] = new Catalog { Id = CatalogId, Name = "EU catalog" };
+        await SaveFiltersAsync(CreateStore(), new AttributeFilter { Key = "Brand", FacetSize = 25 });
+
+        //Act
+        var state = await CreatePart().GetStateAsync(CreateStore());
+
+        //Assert
+        Assert.Equal("""{"id":"eu-catalog","name":"EU catalog"}""", ToJson(state));
+    }
+
     // Every catalog is a choice for catalog.id: the catalogs stores sell from first, the most used first, then by name, in
     // whatever order the search returns them.
     [Fact]
@@ -952,15 +968,25 @@ public partial class CatalogStoreSetupPartTests
         Assert.Equal(["catalog:read", "catalog:update"], plan.RequiredPermissions);
     }
 
-    private CatalogStoreSetupPart CreatePart(CatalogStoreSetupFilters storeFilters = null)
+    private CatalogStoreSetupPart CreatePart()
     {
-        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object,
-            storeFilters ?? CreateStoreFilters());
+        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
     }
 
     private BaseSkippingCatalogStoreSetupPart CreateBaseSkippingPart()
     {
-        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object, CreateStoreFilters());
+        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
+    }
+
+    private CatalogStoreSetupFiltersPart CreateFiltersPart(IBrowseFilterService browseFilterService = null)
+    {
+        return new CatalogStoreSetupFiltersPart(CreateStoreFilters(browseFilterService));
+    }
+
+    // Catalog's two parts, as Store runs them.
+    private TestStoreSetup CreateStoreSetup()
+    {
+        return new TestStoreSetup(CreatePart(), CreateFiltersPart());
     }
 
     // The filters as the module keeps them: the browse filter service in the store's settings, through the store service;

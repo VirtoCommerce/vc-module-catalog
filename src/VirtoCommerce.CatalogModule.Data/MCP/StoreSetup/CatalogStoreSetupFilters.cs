@@ -17,11 +17,11 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 
-// The storefront's filters in Catalog's part of a store's setup. The section's complete list is checked against the
-// store's catalog and currencies, converted to the saved filters as the back office converts its rows
-// (BrowseFilterConverter), and saved as the back office saves them (IBrowseFilterService), so the storefront shows them
-// at once. The filters the conversion adds per language of the store, for a property in several languages, are left out
-// of what an agent sees, and made again when the list is saved.
+// The storefront's filters in Catalog's filters part of a store's setup (CatalogStoreSetupFiltersPart). The section's
+// complete list is checked against the store's catalog and currencies, converted to the saved filters as the back office
+// converts its rows (BrowseFilterConverter), and saved as the back office saves them (IBrowseFilterService), so the
+// storefront shows them at once. The filters the conversion adds per language of the store, for a property in several
+// languages, are left out of what an agent sees, and made again when the list is saved.
 public class CatalogStoreSetupFilters(
     IPropertyService propertyService,
     IBrowseFilterService browseFilterService,
@@ -44,11 +44,12 @@ public class CatalogStoreSetupFilters(
         return filters == null ? null : Describe(filters, await GetPropertiesAsync(store.Catalog));
     }
 
-    // Plans the section's list for the store and the catalog as the plan leaves them: the store's languages make the
-    // filters per language, and its currencies the price ranges. Each filter is checked, every refusal is listed, and a
-    // list the store has already plans no change. The plan reads the store's filters, so it needs the back office's
-    // permission to read them; the part names the permission to change them for the filters the plan saves.
-    public virtual async Task PlanAsync(CatalogStoreSetupPlan plan, Store store, IList<CatalogStoreSetupFilter> filters)
+    // Plans the section's list for the store as the call leaves it and the catalog whose properties the filters name, none
+    // for a catalog the call creates, which has no property yet: the store's languages make the filters per language, and
+    // its currencies the price ranges. Each filter is checked, every refusal is listed, and a list the store has already
+    // plans no change. The plan reads the store's filters, so it needs the back office's permission to read them; the
+    // part names the permission to change them.
+    public virtual async Task PlanAsync(CatalogStoreSetupFiltersPlan plan, Store store, string catalogId, IList<CatalogStoreSetupFilter> filters)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(store);
@@ -57,7 +58,7 @@ public class CatalogStoreSetupFilters(
         plan.RequirePermission(CatalogPermissions.CatalogBrowseFiltersRead);
 
         var current = await browseFilterService.GetStoreAggregationsAsync(store.Id) ?? [];
-        var properties = plan.Catalog == null || plan.IsNewCatalog ? [] : await GetPropertiesAsync(plan.Catalog.Id);
+        var properties = await GetPropertiesAsync(catalogId);
         var errors = new List<string>();
         var rows = new List<(string Path, AggregationProperty Row)>();
 
@@ -375,7 +376,7 @@ public class CatalogStoreSetupFilters(
     }
 
     // The unit of each range on a measure property, so the approver reads the bounds right.
-    protected virtual async Task AddUnitWarningsAsync(CatalogStoreSetupPlan plan, IList<AggregationProperty> rows)
+    protected virtual async Task AddUnitWarningsAsync(CatalogStoreSetupFiltersPlan plan, IList<AggregationProperty> rows)
     {
         foreach (var row in rows.Where(x => x.Type == BrowseFilterConverter.RangeType && !string.IsNullOrEmpty(x.UnitOfMeasureId)))
         {
@@ -450,7 +451,7 @@ public class CatalogStoreSetupFilters(
         return JsonSerializer.Serialize(before) == JsonSerializer.Serialize(after);
     }
 
-    // The catalog's properties; none for a store without a catalog.
+    // The catalog's properties; none without a catalog id.
     protected virtual async Task<IList<Property>> GetPropertiesAsync(string catalogId)
     {
         return string.IsNullOrEmpty(catalogId) ? [] : (await propertyService.GetAllCatalogPropertiesAsync(catalogId))?.ToList() ?? [];

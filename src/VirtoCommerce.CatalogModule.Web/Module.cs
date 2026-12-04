@@ -139,6 +139,7 @@ namespace VirtoCommerce.CatalogModule.Web
 
             serviceCollection.AddTransient<ICatalogService, CatalogService>();
             serviceCollection.AddStoreSetupPart<CatalogStoreSetupPart>();
+            serviceCollection.AddStoreSetupPart<CatalogStoreSetupFiltersPart>();
             serviceCollection.AddTransient<CatalogStoreSetupFilters>();
             serviceCollection.AddTransient<ICatalogSearchService, CatalogSearchService>();
             serviceCollection.AddTransient<IListEntrySearchService, ListEntrySearchService>();

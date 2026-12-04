@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using VirtoCommerce.CatalogModule.Core.Model;
-using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.MCP.Core.Models;
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
@@ -17,8 +16,4 @@ public class CatalogStoreSetupPlan : McpSetupPartPlan
 
     // The languages an existing catalog gains: applying adds them to the catalog read again, so nothing else changes.
     public IList<string> AddedLanguages { get; set; } = [];
-
-    // The store's filters as applying saves them: the section's list, converted as the back office converts its rows; null
-    // when the filters stay as they are, left out of the section or the list the store has.
-    public IList<IBrowseFilter> Filters { get; set; }
 }
