@@ -785,8 +785,8 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 
             aggregation.Labels = GetFirstLabelForEachLanguage(allPropertyLabels);
 
-            var dictionaryItems = await _propDictItemsSearchService.SearchAllAsync(
-                new PropertyDictionaryItemSearchCriteria { PropertyIds = properties.Select(x => x.Id).ToArray() }, clone: true);
+            var dictionaryItems = await _propDictItemsSearchService.SearchAllNoCloneAsync(
+                new PropertyDictionaryItemSearchCriteria { PropertyIds = properties.Select(x => x.Id).ToArray() });
             var allDictItemsMap = dictionaryItems.GroupBy(x => x.Alias, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(x => x.Key,
                     x => x.SelectMany(dictItem => dictItem.LocalizedValues)
