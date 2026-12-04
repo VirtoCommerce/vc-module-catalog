@@ -718,6 +718,29 @@ public class CatalogSetupToolsTests
         AssertNoLeak(result);
     }
 
+    // catalog:read granted globally and catalog:categories:read limited to V: the categories of Y are the user's through the
+    // fallback to catalog:read, so Y's category linked into Printers is counted and named, as V's link out of it is.
+    [Fact]
+    public async Task ApplyCatalogChanges_RemovingACategory_CountsTheLinksOfEveryCatalogTheUserMayRead()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = ToolsY, ListEntryType = nameof(Category), CatalogId = CatalogX, CategoryId = PrintersX });
+        await using var harness = CreateHarness(data);
+        var builder = McpTestUser.Create("builder-reading-categories-of-v")
+            .WithPermissions(["catalog:access", "store:read", "catalog:read", "catalog:products:read", .. BuildPermissions, .. GlobalPropertyPermissions])
+            .WithScopedPermission("catalog:categories:read", CatalogScope, CatalogV);
+
+        // Act
+        var result = await ApplyAsync(harness, builder, CatalogX, new object[] { new { remove_category = new { category = "Printers" } } });
+
+        // Assert
+        var warnings = GetWarnings(result.EnsureSucceeded().Json);
+        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the links go with them, and that catalog no longer shows them.", warnings);
+        Assert.Contains("1 category of catalog 'LEAK-Y Catalog' linked into them loses its link, and stays in its own catalog.", warnings);
+        Assert.DoesNotContain("It also deletes products or links of catalogs you may not read: they are not counted here.", warnings);
+    }
+
     // Removing a category removes the links of the products linked into it, which remove_link removes only with
     // catalog:products:delete on the product's catalog: a builder of X with catalog:categories:delete but without it is
     // refused for X's own X-200 linked into the empty Inkjet; with it, the removal passes.

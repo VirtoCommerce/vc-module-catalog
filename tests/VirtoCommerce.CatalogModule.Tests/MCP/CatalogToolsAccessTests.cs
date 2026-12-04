@@ -368,6 +368,59 @@ public class CatalogToolsAccessTests
             .WithScopedPermission("catalog:categories:read", CatalogScope, CatalogV, CatalogX);
     }
 
+    // catalog:read granted globally and catalog:products:read limited to X: the products API reads a product of Y with the
+    // fallback to catalog:read, so the store's products of Y are the user's as well, in every tool, as Y's tree is.
+    [Fact]
+    public async Task ProductsReadOfXAndCatalogReadEverywhere_WorksOnTheProductsOfXAndY()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        var user = McpTestUser.Create("products-reader-of-x").WithPermissions("catalog:access", "store:read", "catalog:read")
+            .WithScopedPermission("catalog:products:read", CatalogScope, CatalogX);
+
+        // Act
+        var overview = await CallAsync(harness, user, "get_catalog_overview", new { store_id = StoreV });
+        var search = await CallAsync(harness, user, "search_products", new { store_id = StoreV });
+        var product = await CallAsync(harness, user, "get_product", new { store_id = StoreV, sku = "LEAK-Y-100" });
+        var tree = await CallAsync(harness, user, "get_catalog_structure", new { catalog_id = CatalogY });
+
+        // Assert
+        var store = Assert.Single(overview.EnsureSucceeded().Json.GetProperty("stores").GetProperty("items").EnumerateArray());
+        Assert.Equal(["LEAK-Y Catalog", "Office X"], store.GetProperty("sells_from").EnumerateArray().Select(x => x.GetProperty("name").GetString()));
+        Assert.True(IsLeftOut(store, "other_catalogs"));
+        Assert.Equal(["LEAK-Y-100", "X-100", "X-200"], GetSkus(search.EnsureSucceeded().Json.GetProperty("products")));
+        Assert.Equal("LEAK-Y-100", product.EnsureSucceeded().Json.GetProperty("product").GetProperty("sku").GetString());
+        Assert.Equal(["LEAK-Y Tools"], tree.EnsureSucceeded().Json.GetProperty("categories").EnumerateArray().Select(x => x.GetProperty("path").GetString()));
+    }
+
+    // Every grant limited, none to Y: catalog:read on X and V, catalog:products:read on X. The fallback to catalog:read gives
+    // Y nothing either, so nothing of Y shows.
+    [Fact]
+    public async Task ScopedGrantsWithoutY_SeeNothingOfY()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        var user = McpTestUser.Create("scoped-reader").WithPermissions("catalog:access", "store:read")
+            .WithScopedPermission("catalog:read", CatalogScope, CatalogX, CatalogV)
+            .WithScopedPermission("catalog:products:read", CatalogScope, CatalogX);
+
+        // Act
+        var overview = await CallAsync(harness, user, "get_catalog_overview", new { store_id = StoreV });
+        var search = await CallAsync(harness, user, "search_products", new { store_id = StoreV });
+        var ofY = await CallAsync(harness, user, "get_product", new { store_id = StoreV, sku = "LEAK-Y-100" });
+        var unknown = await CallAsync(harness, user, "get_product", new { store_id = StoreV, sku = "NOPE-1" });
+
+        // Assert
+        var store = Assert.Single(overview.EnsureSucceeded().Json.GetProperty("stores").GetProperty("items").EnumerateArray());
+        Assert.Equal(["Office X"], store.GetProperty("sells_from").EnumerateArray().Select(x => x.GetProperty("name").GetString()));
+        Assert.Equal(OtherCatalogsNote, store.GetProperty("other_catalogs").GetString());
+        Assert.Equal(["X-100", "X-200"], GetSkus(search.EnsureSucceeded().Json.GetProperty("products")));
+        Assert.False(ofY.Succeeded);
+        Assert.Equal(unknown.Error, ofY.Error.Replace("LEAK-Y-100", "NOPE-1"));
+        AssertNoLeak(overview);
+        AssertNoLeak(search);
+    }
+
     [Fact]
     public async Task ManagerOfV_SeesNoProductOfTheVirtualStore()
     {

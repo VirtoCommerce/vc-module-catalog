@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Authorization;
 using ModelContextProtocol;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
-using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.Authorization;
 using VirtoCommerce.CatalogModule.MCP.Models;
@@ -75,7 +74,7 @@ public class CatalogAccess(
                 "and the 'catalog' section.");
         }
 
-        var readableIds = await GetReadableCatalogIdsAsync(user, storeCatalogs.Catalogs.Select(x => x.Id).ToList());
+        var readableIds = await GetReadableCatalogIdsAsync(user, storeCatalogs.Catalogs);
         var view = AbstractTypeFactory<CatalogStoreView>.TryCreateInstance();
         view.Store = store;
         view.StoreCatalog = storeCatalogs.StoreCatalog;
@@ -111,22 +110,23 @@ public class CatalogAccess(
         return result;
     }
 
-    // The catalogs among catalogIds whose products the user may read: the handler's narrowing of a catalog search, with
-    // catalog:products:read and its fallback to catalog:read, as the catalog API lists products.
-    public virtual async Task<IList<string>> GetReadableCatalogIdsAsync(ClaimsPrincipal user, IList<string> catalogIds, string permission = CatalogPermissions.ProductsRead)
+    // The ids of the catalogs whose products the user may read, or that another permission covers: each catalog checked on
+    // its own, as the products API checks a product of it, so catalog:products:read falls back to catalog:read catalog by
+    // catalog. One check of a catalog search for them all would not do: the handler keeps the first permission that leaves
+    // any of the catalogs and never falls back for the others.
+    public virtual async Task<IList<string>> GetReadableCatalogIdsAsync(ClaimsPrincipal user, IList<Catalog> catalogs, string permission = CatalogPermissions.ProductsRead)
     {
-        // An empty list would ask for every catalog the user may read.
-        if (catalogIds.IsNullOrEmpty())
+        var result = new List<string>();
+
+        foreach (var catalog in catalogs ?? [])
         {
-            return [];
+            if (await IsAllowedAsync(user, catalog, permission))
+            {
+                result.Add(catalog.Id);
+            }
         }
 
-        var criteria = AbstractTypeFactory<CatalogSearchCriteria>.TryCreateInstance();
-        criteria.CatalogIds = catalogIds.ToArray();
-
-        var result = await authorizationService.AuthorizeAsync(user, criteria, new CatalogAuthorizationRequirement(permission));
-
-        return result.Succeeded ? (criteria.CatalogIds ?? []).ToList() : [];
+        return result;
     }
 
     // Gate 2 for any resource the catalog handler knows: a catalog, an object with a catalog id (category, product,

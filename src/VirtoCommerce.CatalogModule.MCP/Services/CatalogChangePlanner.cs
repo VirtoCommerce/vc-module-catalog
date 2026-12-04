@@ -845,11 +845,10 @@ public class CatalogChangePlanner(
             .Where(x => !x.EqualsIgnoreCase(catalogId))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var productsReadable = (await access.GetReadableCatalogIdsAsync(draft.User, ids, CatalogPermissions.ProductsRead)).Append(catalogId).ToList();
-        var categoriesReadable = (await access.GetReadableCatalogIdsAsync(draft.User, ids, CatalogPermissions.CategoriesRead)).Append(catalogId).ToList();
-        var names = ids.Count == 0
-            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            : (await catalogService.GetNoCloneAsync(ids, CatalogResponseGroup.Info.ToString())).ToDictionary(x => x.Id, x => x.Name, StringComparer.OrdinalIgnoreCase);
+        var catalogs = ids.Count == 0 ? [] : await catalogService.GetNoCloneAsync(ids, CatalogResponseGroup.Info.ToString());
+        var productsReadable = (await access.GetReadableCatalogIdsAsync(draft.User, catalogs, CatalogPermissions.ProductsRead)).Append(catalogId).ToList();
+        var categoriesReadable = (await access.GetReadableCatalogIdsAsync(draft.User, catalogs, CatalogPermissions.CategoriesRead)).Append(catalogId).ToList();
+        var names = catalogs.ToDictionary(x => x.Id, x => x.Name, StringComparer.OrdinalIgnoreCase);
         names[catalogId] = draft.Catalog.Name;
 
         var warnings = new List<string>();
