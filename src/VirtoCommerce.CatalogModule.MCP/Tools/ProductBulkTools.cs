@@ -20,7 +20,7 @@ namespace VirtoCommerce.CatalogModule.MCP.Tools;
 // What the bulk product tools, save_products and the product actions, share around their own plans and previews: the
 // store as the user sees it, the count of the call's list, the requester of a change another user approved, the refusal
 // of a call that changes nothing, and the job an approved run queues with the change, the store and the users.
-public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher jobDispatcher, JobUserPrincipals principals)
+public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher jobDispatcher, IMcpUserPrincipalFactory principals)
 {
     // The user of the call and the store as the user sees it.
     protected virtual async Task<(ClaimsPrincipal User, CatalogStoreView View)> GetViewAsync(RequestContext<CallToolRequestParams> context, string storeId)

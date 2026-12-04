@@ -471,9 +471,8 @@ public partial class CatalogProductSetupPart
 
         if (item == null)
         {
-            var listed = items.Items.ShortenList().Select(x => x.Alias).ToList();
-            var more = items.Items.Count > listed.Count ? $" and {items.Items.Count - listed.Count} more" : string.Empty;
-            error = $"'{text}' is not a value of property '{property.Name}'. Its values: {string.Join(", ", listed)}{more}.";
+            var values = items.Items.Select(x => x.Alias).ToList().JoinShortened();
+            error = $"'{text}' is not a value of property '{property.Name}'. Its values: {values}.";
             return value;
         }
 

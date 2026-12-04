@@ -582,10 +582,12 @@ public class ProductActionToolsTests
         Assert.Equal(count > named, nothing.Error.Contains($"And {count - named} more refused products."));
     }
 
-    // Up to 30 products whose variations the call does not name are named; of more, 20 and how many others.
+    // Up to 30 products whose variations the call does not name are named; of more, 20 and how many others, a count of
+    // thousands with its separator.
     [Theory]
     [InlineData(30, 30, false)]
     [InlineData(31, 20, true)]
+    [InlineData(1021, 20, true)]
     public async Task TakeOffSale_ProductsWithVariations_AreNamedUpTo30(int count, int named, bool more)
     {
         // Arrange
@@ -601,7 +603,7 @@ public class ProductActionToolsTests
         // Assert
         var warning = GetTexts(result.EnsureSucceeded().Json, "warnings").Single(x => x.StartsWith("Products with variations", StringComparison.Ordinal));
         Assert.Equal(named, warning.Split(" (1 variation)").Length - 1);
-        Assert.Equal(more, warning.Contains($" and {count - named} more."));
+        Assert.Equal(more, warning.Contains(string.Create(CultureInfo.InvariantCulture, $" and {count - named:N0} more.")));
     }
 
     // An approved run that finds nothing left to change answers with the refusals, and the requester reads that answer

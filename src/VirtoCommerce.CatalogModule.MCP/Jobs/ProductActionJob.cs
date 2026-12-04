@@ -11,6 +11,7 @@ using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Jobs;
@@ -27,7 +28,7 @@ namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 // them by their places in the call; get_job_status shows a long list shortened, its first 20 with the count.
 public class ProductActionJob(
     IMcpPendingChangeService pendingChangeService,
-    JobUserPrincipals principals,
+    IMcpUserPrincipalFactory principals,
     CatalogAccess access,
     ProductActionPlanner planner,
     IItemService itemService,
@@ -70,7 +71,7 @@ public class ProductActionJob(
         }
 
         result.Storefront = await indexingTexts.GetIndexingSentenceAsync();
-        await SetResultAsync(context, result, cancellationToken);
+        await context.SetMcpJobResultAsync(result, cancellationToken);
     }
 
     protected virtual async Task RunBatchAsync(ClaimsPrincipal user, CatalogStoreView view, ProductActionJobPayload payload, ProductSetupRow[] batch,

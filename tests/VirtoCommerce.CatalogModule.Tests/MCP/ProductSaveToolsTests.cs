@@ -1024,14 +1024,15 @@ public class ProductSaveToolsTests
         Assert.Equal(count > named, nothing.Error.Contains($"And {count - named} more refused rows."));
     }
 
-    // An updated product's cell names up to 4 changed fields; of more, the first 3 and how many others, so that the table
-    // stays as narrow when rows set hundreds of fields. Its detailed row lists up to 30 changes; of more, 20 and how many
-    // others.
+    // An updated product's cell names up to 4 changed fields; of more, the first 3 and how many others, a count of
+    // thousands with its separator, so that the table stays as narrow when rows set hundreds of fields. Its detailed row
+    // lists up to 30 changes; of more, 20 and how many others.
     [Theory]
     [InlineData(4, "properties.note_01, properties.note_02, properties.note_03, properties.note_04", 4, null)]
     [InlineData(5, "properties.note_01, properties.note_02, properties.note_03 and 2 more", 5, null)]
     [InlineData(30, "properties.note_01, properties.note_02, properties.note_03 and 27 more", 30, null)]
     [InlineData(31, "properties.note_01, properties.note_02, properties.note_03 and 28 more", 20, 11)]
+    [InlineData(1004, "properties.note_01, properties.note_02, properties.note_03 and 1,001 more", 20, 984)]
     public async Task SaveProducts_AnUpdate_NamesItsFirstFields(int count, string named, int listed, int? more)
     {
         // Arrange
@@ -1071,11 +1072,13 @@ public class ProductSaveToolsTests
         Assert.Equal(count > named, warnings.Contains($"And {count - named} more warnings."));
     }
 
-    // A value that is not one of a dictionary property's is refused with its values: up to 30, else 20 and how many others.
+    // A value that is not one of a dictionary property's is refused with its values: up to 30, else 20 and how many others,
+    // a count of thousands with its separator.
     [Theory]
     [InlineData(30, "v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, " +
         "v25, v26, v27, v28, v29, v30.")]
     [InlineData(31, "v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20 and 11 more.")]
+    [InlineData(1021, "v01, v02, v03, v04, v05, v06, v07, v08, v09, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20 and 1,001 more.")]
     public async Task SaveProducts_AValueOutsideTheDictionary_ListsUpTo30Values(int count, string values)
     {
         // Arrange
@@ -1328,6 +1331,22 @@ public class ProductSaveToolsTests
         Assert.DoesNotContain("NEW-X", TestPricePart.Planned);
         var applied = Assert.Single(TestPricePart.Applied);
         Assert.Equal(data.Products.Single(x => x.Code == "NEW-1").Id, applied.ProductId);
+    }
+
+    // A field of another part's section whose name holds a quote is named whole in the refusal, though the error quotes it.
+    [Fact]
+    public async Task SaveProducts_ASectionFieldWhoseNameHoldsAQuote_IsNamedWhole()
+    {
+        // Arrange
+        var user = McpTestUser.Create("pricing").WithPermissions(["catalog:access", "store:read", .. CatalogReadPermissions, "catalog:update", "pricing:update"]);
+        await using var harness = CreateHarness(new CatalogToolsTestData(), x => x.AddProductSetupPart<TestPricePart>());
+        object[] rows = [new { sku = "X-100", price = new Dictionary<string, string> { ["co'lour"] = "red" } }];
+
+        // Act
+        var result = await SaveAsync(harness, user, StoreX, rows);
+
+        // Assert
+        Assert.Contains("co'lour' is not a field of a product row. price: The product's list price", result.Error);
     }
 
     private static Task<McpToolCallResult> SaveAsync(McpToolHarness harness, ClaimsPrincipal user, string storeId, object[] rows, bool dryRun = true)

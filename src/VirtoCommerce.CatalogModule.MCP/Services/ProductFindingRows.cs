@@ -8,7 +8,6 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Tools;
-using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 
@@ -66,8 +65,8 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
     {
         ArgumentNullException.ThrowIfNull(finding);
 
-        var row = AbstractTypeFactory<ProductFinding>.TryCreateInstance();
-        CopyFinding(finding, row);
+        // Every field of the part's finding, in a row created through AbstractTypeFactory.
+        var row = finding.CopyAs<ProductFinding>();
         row.Sku = product.Code;
         row.BlocksSale = setupService.BlocksSale(finding);
         row.Fix = GetFix(finding, backOfficeLink);
@@ -75,46 +74,13 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
         return row;
     }
 
-    // Every field of the part's finding: a test sets each one, so a field McpFinding gains is not left behind.
-    protected virtual void CopyFinding(McpFinding finding, ProductFinding row)
-    {
-        row.Id = finding.Id;
-        row.Severity = finding.Severity;
-        row.Title = finding.Title;
-        row.Why = finding.Why;
-        row.Evidence = finding.Evidence;
-        row.Fix = finding.Fix;
-        row.Screen = finding.Screen;
-        row.ManualOnly = finding.ManualOnly;
-        row.Category = finding.Category;
-        row.ObjectType = finding.ObjectType;
-        row.ObjectId = finding.ObjectId;
-        row.ObjectName = finding.ObjectName;
-    }
-
-    // The part's fix, then the tool that fixes it when there is one, then the back-office screen with its link.
+    // The part's fix, then the tool that fixes it when there is one, then the back-office screen with its link
+    // (McpFinding.GetFix, which leaves the tool out of a finding only a person can fix).
     protected virtual string GetFix(McpFinding finding, string backOfficeLink)
     {
-        var fix = new List<string>();
+        var tool = GetTool(finding);
 
-        if (!string.IsNullOrEmpty(finding.Fix))
-        {
-            fix.Add(finding.Fix);
-        }
-
-        var tool = finding.ManualOnly ? null : GetTool(finding);
-
-        if (!string.IsNullOrEmpty(tool))
-        {
-            fix.Add($"Tool: {tool}.");
-        }
-
-        if (!string.IsNullOrEmpty(finding.Screen))
-        {
-            fix.Add($"Back office: {finding.Screen.WithLink(backOfficeLink)}.");
-        }
-
-        return string.Join(" ", fix);
+        return finding.GetFix(string.IsNullOrEmpty(tool) ? null : $"Tool: {tool}.", backOfficeLink);
     }
 
     // The tool that fixes a finding, or null when only the back office does.

@@ -32,7 +32,6 @@ using VirtoCommerce.CatalogModule.Data.Repositories;
 using VirtoCommerce.CatalogModule.Data.Services;
 using VirtoCommerce.CatalogModule.Data.Validation;
 using VirtoCommerce.CatalogModule.MCP;
-using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.CatalogModule.Web.Authorization;
 using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
@@ -138,7 +137,7 @@ public static class CatalogToolsTestContext
         services.AddSingleton<IMcpPublicOriginResolver>(new McpPublicOriginResolver(Options.Create(new McpOptions { PublicOrigin = PublicOrigin })));
         services.AddSingleton<IMcpJobDispatcher>(data.Jobs);
         services.AddSingleton(CreatePendingChangeService(data));
-        services.AddSingleton<JobUserPrincipals>(new TestJobUserPrincipals(data));
+        services.AddSingleton<IMcpUserPrincipalFactory>(new TestUserPrincipalFactory(data));
     }
 
     // A job's handler over the same services as the tools.

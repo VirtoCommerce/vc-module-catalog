@@ -27,7 +27,6 @@ public static class CatalogMcpServiceCollectionExtensions
         services.AddTransient<ProductRowResolver>();
         services.AddTransient<ProductSavePlanner>();
         services.AddTransient<ProductVariations>();
-        services.AddTransient<JobUserPrincipals>();
         // The jobs of the tools run only as the MCP module dispatches them, never on demand by name.
         services.AddBackgroundJob<ProductActionJob>(triggerable: false);
         services.AddBackgroundJob<ProductSaveJob>(triggerable: false);

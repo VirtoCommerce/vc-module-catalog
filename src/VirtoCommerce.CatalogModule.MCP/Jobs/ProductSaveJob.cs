@@ -11,6 +11,7 @@ using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Jobs;
@@ -29,7 +30,7 @@ namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 // get_job_status shows a long list shortened, its first 20 with the count.
 public class ProductSaveJob(
     IMcpPendingChangeService pendingChangeService,
-    JobUserPrincipals principals,
+    IMcpUserPrincipalFactory principals,
     CatalogAccess access,
     ProductSavePlanner planner,
     IProductSetupService setupService,
@@ -67,7 +68,7 @@ public class ProductSaveJob(
 
         result.Index = await GetIndexTextAsync(changedIds);
         result.Storefront = await indexingTexts.GetIndexingSentenceAsync();
-        await SetResultAsync(context, result, cancellationToken);
+        await context.SetMcpJobResultAsync(result, cancellationToken);
     }
 
     // requester: the requester of a change another user approved, with the store as the requester sees it (requesterView);

@@ -37,7 +37,7 @@ public class ProductSaveTools(
     CatalogReach reach,
     ProductIndexingTexts indexingTexts,
     ProductChangeExamples examples,
-    JobUserPrincipals principals)
+    IMcpUserPrincipalFactory principals)
     : ProductBulkTools(access, jobDispatcher, principals)
 {
     // The most rows a call takes: the dry run plans all of them before the call answers.
@@ -216,7 +216,7 @@ public class ProductSaveTools(
     }
 
     // "created: Basecamp Jacket 004", or "updated: name, gtin, price.USD.list and 29 more": what the row does to the product,
-    // its first changed fields named (MaxFieldsNamed, by McpShorteningExtensions' list rule).
+    // its first changed fields named and the others counted (JoinShortened with MaxFieldsNamed).
     protected static string GetAfter(ProductSetupRow row)
     {
         if (row.IsNewProduct)
@@ -225,9 +225,8 @@ public class ProductSaveTools(
         }
 
         var fields = row.Plans.Values.SelectMany(x => x.Changes).Select(x => x.Field).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
-        var shown = fields.ShortenList(MaxFieldsNamed);
 
-        return $"updated: {string.Join(", ", shown)}" + (shown.Count < fields.Count ? $" and {fields.Count - shown.Count} more" : string.Empty);
+        return $"updated: {fields.JoinShortened(MaxFieldsNamed)}";
     }
 
     // The field changes of an example, by McpShorteningExtensions' list rule, with long texts cut: a change records them

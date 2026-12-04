@@ -36,7 +36,7 @@ public class ProductActionTools(
     CatalogReach reach,
     ProductIndexingTexts indexingTexts,
     ProductChangeExamples examples,
-    JobUserPrincipals principals)
+    IMcpUserPrincipalFactory principals)
     : ProductBulkTools(access, jobDispatcher, principals)
 {
     public const string DeleteToolName = "delete_products";
@@ -250,12 +250,10 @@ public class ProductActionTools(
             return null;
         }
 
-        var shown = withVariations.ShortenList();
-        var named = string.Join(", ", shown.Select(x => $"{x.Sku} ({CountVariations(GetVariationCount(plan, x))})"));
-        var more = withVariations.Count > shown.Count ? $" and {withVariations.Count - shown.Count} more" : string.Empty;
+        var named = withVariations.Select(x => $"{x.Sku} ({CountVariations(GetVariationCount(plan, x))})").ToList().JoinShortened();
         var effect = action == ProductActions.TakeOffSale ? "so customers can still buy them" : "so the hidden ones stay hidden";
 
-        return $"Products with variations the call does not name: {named}{more}. Each variation keeps its own state, {effect}: name their SKUs " +
+        return $"Products with variations the call does not name: {named}. Each variation keeps its own state, {effect}: name their SKUs " +
             "too (get_product lists them).";
     }
 

@@ -231,8 +231,6 @@ public class CatalogAccess(
     // A permission whose module cannot limit it (no scope type) counts only when it is granted globally.
     public virtual bool IsGranted(ClaimsPrincipal user, string permission, string scopeType, string value)
     {
-        var grant = user.GetMcpPermissionGrant(permission);
-
-        return grant != null && (string.IsNullOrEmpty(scopeType) ? grant.IsGlobal : grant.Allows(scopeType, value));
+        return user.IsGranted(permission, scopeType, value);
     }
 }

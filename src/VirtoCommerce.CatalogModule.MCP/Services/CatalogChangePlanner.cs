@@ -667,12 +667,12 @@ public class CatalogChangePlanner(
 
         if (change.AddedValues.Count > 0)
         {
-            change.Changes.Add(CreateRow($"{label}: values", null, $"+ {ListValues(added)}"));
+            change.Changes.Add(CreateRow($"{label}: values", null, $"+ {added.JoinShortened()}"));
         }
 
         if (change.RemovedValues.Count > 0)
         {
-            change.Changes.Add(CreateRow($"{label}: values", $"- {ListValues(change.RemovedValues.Select(x => x.Alias).ToList())}", null));
+            change.Changes.Add(CreateRow($"{label}: values", $"- {change.RemovedValues.Select(x => x.Alias).ToList().JoinShortened()}", null));
 
             var usage = await removalCounter.CountValueUsageAsync(change.RemovedValues.Select(x => x.Id).ToList());
 
@@ -1068,7 +1068,7 @@ public class CatalogChangePlanner(
 
             if (missing.Count > 0)
             {
-                return [$"no values {ListValues(missing)}"];
+                return [$"no values {missing.JoinShortened()}"];
             }
         }
 
@@ -1319,7 +1319,7 @@ public class CatalogChangePlanner(
 
         if (values.Count > 0)
         {
-            parts.Add($"values: {ListValues(values)}");
+            parts.Add($"values: {values.JoinShortened()}");
         }
         else if (property.Dictionary)
         {
@@ -1491,14 +1491,6 @@ public class CatalogChangePlanner(
     protected static string ToName(PropertyType type)
     {
         return JsonNamingPolicy.SnakeCaseLower.ConvertName(type.ToString());
-    }
-
-    // Up to 30 values, else the first 20 and how many others (McpShorteningExtensions).
-    protected static string ListValues(IList<string> values)
-    {
-        var shown = values.ShortenList();
-
-        return shown.Count == values.Count ? string.Join(", ", values) : $"{string.Join(", ", shown)} and {values.Count - shown.Count} more";
     }
 
     protected static string Count(int count, string one, string many)

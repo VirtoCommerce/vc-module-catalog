@@ -1,13 +1,13 @@
 using System.Security.Claims;
 using System.Threading.Tasks;
-using VirtoCommerce.CatalogModule.MCP.Services;
+using VirtoCommerce.MCP.Core.Services;
 
 namespace VirtoCommerce.CatalogModule.Tests.MCP;
 
 // The users of a job, as the platform would sign them in: the test data's job user and requester, or none for any other id.
-public class TestJobUserPrincipals(CatalogToolsTestData data) : JobUserPrincipals(null, null)
+public class TestUserPrincipalFactory(CatalogToolsTestData data) : IMcpUserPrincipalFactory
 {
-    public override Task<ClaimsPrincipal> CreateAsync(string userId)
+    public Task<ClaimsPrincipal> CreateAsync(string userId)
     {
         var user = userId switch
         {

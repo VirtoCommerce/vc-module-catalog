@@ -86,12 +86,12 @@ public class ProductRowReader(IProductSetupService setupService)
         try
         {
             // A field a section does not have is refused, not ignored.
-            return element.Deserialize(type, InputJson.Options);
+            return element.Deserialize(type, McpSerialization.StrictOptions);
         }
         catch (JsonException ex)
         {
             var path = ex.Path?.TrimStart('$', '.');
-            var unknown = GetUnmappedField(ex.Message);
+            var unknown = McpSerialization.TryGetUnmappedMember(ex, out var name) ? name : null;
             // The path of an unknown field may end with its name already.
             string[] parts = unknown == null || path?.EndsWith(unknown, StringComparison.Ordinal) == true ? [sectionName, path] : [sectionName, path, unknown];
             var field = string.Join(".", parts.Where(x => !string.IsNullOrEmpty(x)));
@@ -108,19 +108,5 @@ public class ProductRowReader(IProductSetupService setupService)
     protected virtual string GetSectionShape(string sectionName, Type type)
     {
         return sectionName == null ? null : type.GetCustomAttribute<DescriptionAttribute>()?.Description;
-    }
-
-    // The field an unmapped-member error names ("The JSON property 'colour' could not be mapped ..."); null for another error.
-    protected virtual string GetUnmappedField(string message)
-    {
-        if (!InputJson.IsUnmappedField(message))
-        {
-            return null;
-        }
-
-        var start = message.IndexOf('\'');
-        var end = start < 0 ? -1 : message.IndexOf('\'', start + 1);
-
-        return end > start ? message[(start + 1)..end] : null;
     }
 }

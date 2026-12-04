@@ -314,8 +314,8 @@ public partial class CatalogSetupTools(
         return (T)Read(json, typeof(T), path, errors);
     }
 
-    // One input object, read as InputJson reads it; a field it does not have, or a value of the wrong kind, is an error with
-    // its path.
+    // One input object, read with McpSerialization.StrictOptions; a field it does not have, or a value of the wrong kind, is
+    // an error with its path.
     protected virtual object Read(JsonElement json, Type type, string path, IList<string> errors)
     {
         if (json.ValueKind != JsonValueKind.Object)
@@ -326,12 +326,12 @@ public partial class CatalogSetupTools(
 
         try
         {
-            return json.Deserialize(type, InputJson.Options);
+            return json.Deserialize(type, McpSerialization.StrictOptions);
         }
         catch (JsonException ex)
         {
             var at = string.IsNullOrEmpty(ex.Path) || ex.Path == "$" ? path : $"{path}{ex.Path.TrimStart('$')}";
-            errors.Add(InputJson.IsUnmappedField(ex.Message)
+            errors.Add(McpSerialization.TryGetUnmappedMember(ex, out _)
                 ? $"{at}: not a field it takes. The tool's description lists the fields."
                 : $"{at}: a value of the wrong kind. The tool's description lists the fields.");
 
