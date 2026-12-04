@@ -228,6 +228,7 @@ public static class CatalogToolsTestContext
         services.AddTransient<ProductIndexingTexts>();
         services.AddTransient<ProductImagePaths>();
         services.AddTransient<ProductCategoryPaths>();
+        services.AddTransient<ProductSaveChecks>();
         services.AddTransient<StorefrontProductIndex>();
         services.AddProductSetupPart<CatalogProductSetupPart>();
 

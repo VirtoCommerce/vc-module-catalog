@@ -156,6 +156,7 @@ namespace VirtoCommerce.CatalogModule.Web
             serviceCollection.AddTransient<ProductIndexingTexts>();
             serviceCollection.AddTransient<ProductImagePaths>();
             serviceCollection.AddTransient<ProductCategoryPaths>();
+            serviceCollection.AddTransient<ProductSaveChecks>();
             serviceCollection.AddTransient<StorefrontProductIndex>();
             serviceCollection.AddProductSetupPart<CatalogProductSetupPart>();
 

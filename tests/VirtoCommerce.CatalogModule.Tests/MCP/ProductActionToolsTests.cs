@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
@@ -307,6 +308,79 @@ public class ProductActionToolsTests
         Assert.Contains("Row 1 (X-200): Something else keeps it from being bought: Test part price: 1 finding keeps it from being bought (needs " +
             "pricing:read). get_product shows how to fix it.", counted.Error);
         Assert.Contains("Row 1 (X-200): Something else keeps it from being bought: Test part price: 1 finding keeps it from being bought. get_product", approved.Error);
+    }
+
+    // The sale tools change only flags, but the job saves the whole product through ItemService, whose validators fail the
+    // whole batch that holds a product they refuse, such as one saved before with a SKU the save does not take now. The plan
+    // runs them: the product is refused with their messages and where to fix it, the others are planned, and the job saves
+    // them.
+    [Fact]
+    public async Task SaleTools_AProductTheSaveWouldRefuse_IsRefusedInThePlan_AndTheJobSavesTheOthers()
+    {
+        // Arrange: the save of a batch that holds OLD&1 fails, as ItemService's validators fail it
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        data.Products.Add(Product("x-old", "OLD&1", PrintersX, isActive: false));
+        data.FailingSaves.Add("OLD&1");
+        await using var harness = CreateHarness(data);
+        const string reason = "SKU 'OLD&1' cannot be saved: product code contains illegal chars. Fix the product with save_products or in the back office.";
+
+        // Act
+        var offSale = await RunAsync(harness, ProductManager(), TakeOffSale, ["X-100", "OLD&1"], mode: "not_buyable");
+        var onSale = await RunAsync(harness, ProductManager(), PutOnSale, ["X-200", "OLD&1"]);
+        var offSaleJob = await RunJobAsync(data, ProductActions.TakeOffSale, ["X-100", "OLD&1"], ProductActions.NotBuyable);
+        var onSaleJob = await RunJobAsync(data, ProductActions.PutOnSale, ["X-200", "OLD&1"]);
+
+        // Assert
+        var offSaleJson = offSale.EnsureSucceeded().Json;
+        Assert.Equal("Makes 1 product not buyable: the storefront lists them. By category: Printers > Laser 1. Refused: 1 product.", GetText(offSaleJson, "summary"));
+        Assert.Equal(["X-100: Laser printer -> not buyable"], GetChanges(offSaleJson));
+        Assert.Contains($"Row 2 (OLD&1): {reason}", GetTexts(offSaleJson, "warnings"));
+        var onSaleJson = onSale.EnsureSucceeded().Json;
+        Assert.Equal("Puts 1 product on sale. By category: Printers 1. Refused: 1 product.", GetText(onSaleJson, "summary"));
+        Assert.Contains($"Row 2 (OLD&1): {reason}", GetTexts(onSaleJson, "warnings"));
+        Assert.Equal(["save products X-100", "save products X-200"], data.Writes);
+        Assert.Equal((1, 1, 0), (Count(offSaleJob.Result, "changed_count"), Count(offSaleJob.Result, "refused_count"), Count(offSaleJob.Result, "failed_count")));
+        Assert.Equal(reason, GetText(offSaleJob.Result.GetProperty("refused")[0], "reason"));
+        Assert.Equal((1, 1, 0), (Count(onSaleJob.Result, "changed_count"), Count(onSaleJob.Result, "refused_count"), Count(onSaleJob.Result, "failed_count")));
+        Assert.Equal(reason, GetText(onSaleJob.Result.GetProperty("refused")[0], "reason"));
+    }
+
+    // Only a product the call saves meets the save's checks: one the call leaves as it is, and one it deletes, which saves
+    // nothing, are not refused for what the validators refuse now.
+    [Fact]
+    public async Task Tools_AProductTheSaveWouldRefuse_IsNotRefusedWhenTheCallDoesNotSaveIt()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Products.Add(Product("x-old", "OLD&1", PrintersX, isActive: false));
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var hidden = await RunAsync(harness, ProductManager(), TakeOffSale, ["X-100", "OLD&1"], mode: "hidden");
+        var deleted = await RunAsync(harness, ProductManager(), Delete, ["OLD&1"]);
+
+        // Assert
+        var hiddenJson = hidden.EnsureSucceeded().Json;
+        Assert.Equal((1, 1, 0), (Count(hiddenJson, "change_count"), Count(hiddenJson, "unchanged_count"), Count(hiddenJson, "refused_count")));
+        var deletedJson = deleted.EnsureSucceeded().Json;
+        Assert.Equal((1, 0), (Count(deletedJson, "delete_count"), Count(deletedJson, "refused_count")));
+    }
+
+    // The plan checks with the validators the platform registers, on the product as the call saves it: a solution's own
+    // validator, registered in their place, that asks an active product for a vendor refuses the inactive X-200, which has
+    // none, once the call makes it active.
+    [Fact]
+    public async Task PutOnSale_ASolutionsOwnValidator_ChecksTheProductAsTheCallSavesIt()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData(), x => x.AddSingleton<AbstractValidator<CatalogProduct>, ActiveNeedsVendorValidator>());
+
+        // Act
+        var result = await RunAsync(harness, ProductManager(), PutOnSale, ["X-200"]);
+
+        // Assert
+        Assert.Equal("Nothing to change: 1 product refused. Row 1 (X-200): SKU 'X-200' cannot be saved: An active product needs a vendor. Fix the " +
+            "product with save_products or in the back office.", result.Error);
     }
 
     [Fact]
@@ -1096,5 +1170,14 @@ public class ProductActionToolsTests
     private static int Count(JsonElement element, string name)
     {
         return element.GetProperty(name).GetInt32();
+    }
+
+    // A solution's product validator, which asks an active product for a vendor.
+    private sealed class ActiveNeedsVendorValidator : AbstractValidator<CatalogProduct>
+    {
+        public ActiveNeedsVendorValidator()
+        {
+            RuleFor(x => x.Vendor).NotEmpty().When(x => x.IsActive == true).WithMessage("An active product needs a vendor.");
+        }
     }
 }

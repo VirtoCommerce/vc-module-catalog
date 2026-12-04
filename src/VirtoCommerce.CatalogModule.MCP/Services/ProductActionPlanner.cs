@@ -22,7 +22,8 @@ public class ProductActionPlanner(
     StoreProducts storeProducts,
     IItemService itemService,
     IProductSetupService setupService,
-    ProductVariations variations)
+    ProductVariations variations,
+    ProductSaveChecks saveChecks)
 {
     public const int SkuBatchSize = 500;
 
@@ -110,6 +111,11 @@ public class ProductActionPlanner(
             var partPlan = AbstractTypeFactory<McpSetupPartPlan>.TryCreateInstance();
             row.Plans[CatalogProductSetupPart.PartName] = partPlan;
             PlanRow(action, mode, row.Product, partPlan);
+
+            if (action != ProductActions.Delete && row.HasChanges)
+            {
+                await AddSaveErrorsAsync(row, partPlan);
+            }
         }
 
         if (action == ProductActions.PutOnSale)
@@ -276,6 +282,17 @@ public class ProductActionPlanner(
                 product.IsActive = true;
                 product.IsBuyable = true;
                 break;
+        }
+    }
+
+    // The job saves the whole product, not only its flags: data the save refuses now would fail the whole batch.
+    protected virtual async Task AddSaveErrorsAsync(ProductSetupRow row, McpSetupPartPlan plan)
+    {
+        var refusal = await saveChecks.GetRefusalAsync(row.Sku, row.Product);
+
+        if (refusal != null)
+        {
+            plan.Errors.Add($"{refusal} Fix the product with save_products or in the back office.");
         }
     }
 

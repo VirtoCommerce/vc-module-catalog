@@ -118,22 +118,13 @@ public partial class CatalogProductSetupPart
         PlanImages(row, section, plan);
     }
 
-    // The checks ItemService runs on save, so a row the save would refuse is refused before approval instead of failing
-    // its whole batch in the job.
     protected virtual async Task AddValidationErrorsAsync(ProductSetupRow row, McpSetupPartPlan plan)
     {
-        var results = new[] { await productValidator.ValidateAsync(row.Product), await propertiesValidator.ValidateAsync(row.Product) };
-        var messages = results
-            .SelectMany(x => x.Errors)
-            .Select(x => x.ErrorMessage?.Trim())
-            .Where(x => !string.IsNullOrEmpty(x))
-            .Select(x => x.EndsWith('.') ? x : $"{x}.")
-            .Distinct()
-            .ToList();
+        var refusal = await saveChecks.GetRefusalAsync(row.Sku, row.Product);
 
-        if (messages.Count > 0)
+        if (refusal != null)
         {
-            plan.Errors.Add($"SKU '{row.Sku}' cannot be saved: {string.Join(" ", messages)}");
+            plan.Errors.Add(refusal);
         }
     }
 

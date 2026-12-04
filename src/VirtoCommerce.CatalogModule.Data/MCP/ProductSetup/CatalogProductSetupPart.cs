@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
-using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using VirtoCommerce.AssetsModule.Core.Assets;
 using VirtoCommerce.CatalogModule.Core.Extensions;
@@ -35,8 +34,7 @@ public partial class CatalogProductSetupPart(
     IBlobStorageProvider blobStorageProvider,
     ProductImagePaths imagePaths,
     ProductCategoryPaths categoryPaths,
-    AbstractValidator<CatalogProduct> productValidator,
-    AbstractValidator<IHasProperties> propertiesValidator,
+    ProductSaveChecks saveChecks,
     ISettingsManager settingsManager)
     : IProductSetupState, IProductSetupCheck, IProductSetupSection
 {
