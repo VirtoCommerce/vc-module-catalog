@@ -141,13 +141,14 @@ public class BrowseFilterConverter
                 MeasureId = property.MeasureId,
                 UnitOfMeasureId = property.UnitOfMeasureId,
                 IndexFieldName = property.IndexFieldName,
-                Values = GetRangeFilterValues(property.Values),
+                // A range without bounds keeps no values, as the browse-filters API has always saved it.
+                Values = property.Values.IsNullOrEmpty() ? null : GetRangeFilterValues(property.Values),
             },
             PriceRangeType => new PriceRangeFilter
             {
                 Order = order,
                 Currency = property.Currency,
-                Values = GetRangeFilterValues(property.Values, isPriceRange: true),
+                Values = property.Values.IsNullOrEmpty() ? null : GetRangeFilterValues(property.Values, isPriceRange: true),
             },
             _ => null,
         };
@@ -158,11 +159,12 @@ public class BrowseFilterConverter
         return SortStringsAsNumbers(values?.SelectMany(v => new[] { v.Lower, v.Upper }))?.ToArray();
     }
 
+    // The ranges between the bounds; none without bounds.
     protected virtual RangeFilterValue[] GetRangeFilterValues(IList<string> bounds, bool isPriceRange = false)
     {
         if (bounds.IsNullOrEmpty())
         {
-            return null;
+            return [];
         }
 
         var result = new List<RangeFilterValue>();
