@@ -15,6 +15,7 @@ using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
@@ -124,7 +125,7 @@ public class ProductSaveTools(
             return "Nothing to change: the products already have what the rows give.";
         }
 
-        var shown = McpShortening.ShortenList(refused);
+        var shown = refused.ShortenList();
         var named = string.Join(" ", shown.Select(ProductRowTexts.GetRefusalText));
         var more = refused.Count > shown.Count ? $" And {refused.Count - shown.Count} more refused rows." : string.Empty;
 
@@ -184,7 +185,7 @@ public class ProductSaveTools(
             return;
         }
 
-        var shown = McpShortening.ShortenList(refused);
+        var shown = refused.ShortenList();
         var named = shown.Count < refused.Count
             ? $" The first {shown.Count} are named; the job's result counts and lists them all, and get_job_status shows a long list shortened, " +
                 "its first 20 with the count."
@@ -197,7 +198,7 @@ public class ProductSaveTools(
     protected virtual void AddPartWarnings(ProductSavePreview preview, IList<ProductSetupRow> saved)
     {
         var warnings = saved.SelectMany(x => x.Plans.Values.SelectMany(p => p.Warnings)).Distinct().ToList();
-        var shown = McpShortening.ShortenList(warnings);
+        var shown = warnings.ShortenList();
         preview.Warnings.AddRange(shown);
 
         if (shown.Count < warnings.Count)
@@ -215,25 +216,26 @@ public class ProductSaveTools(
     }
 
     // "created: Basecamp Jacket 004", or "updated: name, gtin, price.USD.list and 29 more": what the row does to the product,
-    // its first changed fields named (MaxFieldsNamed, by McpShortening's list rule).
+    // its first changed fields named (MaxFieldsNamed, by McpShorteningExtensions' list rule).
     protected static string GetAfter(ProductSetupRow row)
     {
         if (row.IsNewProduct)
         {
-            return $"created: {McpShortening.ShortenText(row.Product.Name)}";
+            return $"created: {row.Product.Name.ShortenText()}";
         }
 
         var fields = row.Plans.Values.SelectMany(x => x.Changes).Select(x => x.Field).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
-        var shown = McpShortening.ShortenList(fields, MaxFieldsNamed);
+        var shown = fields.ShortenList(MaxFieldsNamed);
 
         return $"updated: {string.Join(", ", shown)}" + (shown.Count < fields.Count ? $" and {fields.Count - shown.Count} more" : string.Empty);
     }
 
-    // The field changes of an example, by McpShortening's list rule, with long texts cut: a change records them whole.
+    // The field changes of an example, by McpShorteningExtensions' list rule, with long texts cut: a change records them
+    // whole.
     protected static ProductRowChanges CreateChanges(ProductSetupRow row)
     {
         var all = row.Plans.Values.SelectMany(x => x.Changes).ToList();
-        var shown = McpShortening.ShortenList(all);
+        var shown = all.ShortenList();
         var changes = AbstractTypeFactory<ProductRowChanges>.TryCreateInstance();
         changes.Row = row.Number;
         changes.Sku = row.Sku;
@@ -248,8 +250,8 @@ public class ProductSaveTools(
     {
         var shortened = AbstractTypeFactory<McpFieldChange>.TryCreateInstance();
         shortened.Field = change.Field;
-        shortened.From = change.From is string from ? McpShortening.ShortenText(from) : change.From;
-        shortened.To = change.To is string to ? McpShortening.ShortenText(to) : change.To;
+        shortened.From = change.From is string from ? from.ShortenText() : change.From;
+        shortened.To = change.To is string to ? to.ShortenText() : change.To;
 
         return shortened;
     }

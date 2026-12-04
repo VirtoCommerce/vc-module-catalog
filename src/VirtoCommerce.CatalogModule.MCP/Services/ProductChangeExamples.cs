@@ -8,7 +8,7 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.MCP.Models;
-using VirtoCommerce.MCP.Core;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 
@@ -17,8 +17,8 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 // The picture of a change of many products in its preview, the same in save_products, delete_products and the two sale
 // tools: the products counted by category, which describes every one of them, and examples as the rows of the preview's
 // table (McpChangePreview.Changes: the SKU, the name now and what happens), which the Agent approvals screen draws. Data
-// is shortened as McpShortening does: names cut, long lists of categories named in part, 20 examples of a long change.
-// The rows are the ones the requester's plan found in the catalogs they may read, so nothing else is named.
+// is shortened as McpShorteningExtensions does: names cut, long lists of categories named in part, 20 examples of a
+// long change. The rows are the ones the requester's plan found in the catalogs they may read, so nothing else is named.
 public class ProductChangeExamples(IItemService itemService, ProductCategoryPaths categoryPaths)
 {
     // The category of a product at a catalog's root.
@@ -43,7 +43,7 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         }
 
         var ordered = counts.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase).ToList();
-        var shown = McpShortening.ShortenList(ordered);
+        var shown = ordered.ShortenList();
         var text = string.Join(", ", shown.Select(x => string.Create(CultureInfo.InvariantCulture, $"{x.Key} {x.Value:N0}")));
 
         if (shown.Count < ordered.Count)
@@ -56,11 +56,11 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
     }
 
     // The examples of the rows: every row up to 30, else 20 picked by SKU, the same for the same products whatever the
-    // call's order (McpShortening.PickExamples), and listed in the call's order. Two products of one SKU are told apart by
-    // their ids; a new product has none yet, so its row's place decides.
+    // call's order (McpShorteningExtensions.PickExamples), and listed in the call's order. Two products of one SKU are told
+    // apart by their ids; a new product has none yet, so its row's place decides.
     public virtual IList<ProductSetupRow> Pick(IList<ProductSetupRow> rows)
     {
-        return McpShortening.PickExamples(rows, x => x.Product.Code, x => x.IsNewProduct ? null : x.Product.Id);
+        return rows.PickExamples(x => x.Product.Code, x => x.IsNewProduct ? null : x.Product.Id);
     }
 
     // Adds the examples to the preview's table, each its SKU as the field (with the product's id when two examples share
@@ -80,7 +80,7 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
             // what happens to it, such as one named "hidden" that is hidden.
             var change = AbstractTypeFactory<McpFieldChange>.TryCreateInstance();
             change.Field = repeated.Contains(row.Product.Code) ? $"{row.Product.Code} ({row.Product.Id})" : row.Product.Code;
-            change.From = McpShortening.ShortenText(now);
+            change.From = now.ShortenText();
             change.To = after;
             preview.Changes.Add(change);
         }

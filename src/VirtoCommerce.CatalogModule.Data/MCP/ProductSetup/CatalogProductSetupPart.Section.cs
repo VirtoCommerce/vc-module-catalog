@@ -9,7 +9,7 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.ListEntry;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
-using VirtoCommerce.MCP.Core;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 
@@ -471,7 +471,7 @@ public partial class CatalogProductSetupPart
 
         if (item == null)
         {
-            var listed = McpShortening.ShortenList(items.Items).Select(x => x.Alias).ToList();
+            var listed = items.Items.ShortenList().Select(x => x.Alias).ToList();
             var more = items.Items.Count > listed.Count ? $" and {items.Items.Count - listed.Count} more" : string.Empty;
             error = $"'{text}' is not a value of property '{property.Name}'. Its values: {string.Join(", ", listed)}{more}.";
             return value;

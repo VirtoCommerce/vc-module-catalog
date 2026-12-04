@@ -14,6 +14,7 @@ using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
@@ -167,7 +168,7 @@ public class ProductActionTools(
             return "Nothing to change: the products are so already.";
         }
 
-        var shown = McpShortening.ShortenList(refused);
+        var shown = refused.ShortenList();
         var named = string.Join(" ", shown.Select(ProductRowTexts.GetRefusalText));
         var more = refused.Count > shown.Count ? $" And {refused.Count - shown.Count} more refused products." : string.Empty;
         var others = refused.Count < rows.Count ? ", the others are so already" : string.Empty;
@@ -231,7 +232,7 @@ public class ProductActionTools(
             return;
         }
 
-        var shown = McpShortening.ShortenList(refused);
+        var shown = refused.ShortenList();
         var named = shown.Count < refused.Count
             ? $" The first {shown.Count} are named; the job's result counts and lists them all, and get_job_status shows a long list shortened, " +
                 "its first 20 with the count."
@@ -249,7 +250,7 @@ public class ProductActionTools(
             return null;
         }
 
-        var shown = McpShortening.ShortenList(withVariations);
+        var shown = withVariations.ShortenList();
         var named = string.Join(", ", shown.Select(x => $"{x.Sku} ({CountVariations(GetVariationCount(plan, x))})"));
         var more = withVariations.Count > shown.Count ? $" and {withVariations.Count - shown.Count} more" : string.Empty;
         var effect = action == ProductActions.TakeOffSale ? "so customers can still buy them" : "so the hidden ones stay hidden";

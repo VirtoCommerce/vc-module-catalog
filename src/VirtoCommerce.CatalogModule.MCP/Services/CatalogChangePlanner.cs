@@ -11,7 +11,7 @@ using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.Validation;
 using VirtoCommerce.CatalogModule.MCP.Models;
-using VirtoCommerce.MCP.Core;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
@@ -1493,10 +1493,10 @@ public class CatalogChangePlanner(
         return JsonNamingPolicy.SnakeCaseLower.ConvertName(type.ToString());
     }
 
-    // Up to 30 values, else the first 20 and how many others (McpShortening).
+    // Up to 30 values, else the first 20 and how many others (McpShorteningExtensions).
     protected static string ListValues(IList<string> values)
     {
-        var shown = McpShortening.ShortenList(values);
+        var shown = values.ShortenList();
 
         return shown.Count == values.Count ? string.Join(", ", values) : $"{string.Join(", ", shown)} and {values.Count - shown.Count} more";
     }
