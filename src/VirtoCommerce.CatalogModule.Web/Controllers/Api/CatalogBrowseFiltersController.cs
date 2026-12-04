@@ -136,8 +136,8 @@ namespace VirtoCommerce.CatalogModule.Web.Controllers.Api
                 var property = catalogProperties.FirstOrDefault(p => p.Name.EqualsIgnoreCase(propertyName) && p.Dictionary);
                 if (property != null)
                 {
-                    var searchResult = await propDictItemsSearchService.SearchAsync(new PropertyDictionaryItemSearchCriteria { PropertyIds = new[] { property.Id }, Take = int.MaxValue }, clone: true);
-                    result = searchResult.Results.Select(x => x.Alias).Distinct().ToArray();
+                    var dictionaryItems = await propDictItemsSearchService.SearchAllNoCloneAsync(new PropertyDictionaryItemSearchCriteria { PropertyIds = [property.Id] });
+                    result = [.. dictionaryItems.Select(x => x.Alias).Distinct()];
                 }
             }
             return Ok(result);
