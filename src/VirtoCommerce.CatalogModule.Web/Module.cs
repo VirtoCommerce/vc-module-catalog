@@ -92,8 +92,8 @@ namespace VirtoCommerce.CatalogModule.Web
         // optional modules
         private const string BulkActionsModuleId = "VirtoCommerce.BulkActionsModule";
         private const string GenericExportModuleId = "VirtoCommerce.Export";
-        // The MCP module initializes first. Its contracts come with the Store module's package, but this module needs a
-        // newer VirtoCommerce.MCP.Core, which an installation without MCP must get too (open before release).
+        // The MCP module initializes first. Without it, VirtoCommerce.MCP.Core comes with the Store module's package,
+        // which is why this module requires the Store version that ships the MCP.Core it is built on.
         private const string McpModuleId = "VirtoCommerce.MCP";
 
         public void Initialize(IServiceCollection serviceCollection)
