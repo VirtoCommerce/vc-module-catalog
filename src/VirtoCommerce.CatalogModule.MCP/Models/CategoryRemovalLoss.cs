@@ -20,7 +20,8 @@ public class CategoryRemovalLoss
     // The names of the properties defined on these categories.
     public IList<string> Properties { get; set; } = [];
 
-    // These categories linked into other catalogs, by the catalog they are linked into.
+    // These categories linked into other catalogs, by the catalog they are linked into, as the storefront follows a link:
+    // its target category's catalog, or its target catalog for a link into a catalog's root.
     public IDictionary<string, int> LinksOut { get; set; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
     // Categories linked into these categories, by their own catalog.

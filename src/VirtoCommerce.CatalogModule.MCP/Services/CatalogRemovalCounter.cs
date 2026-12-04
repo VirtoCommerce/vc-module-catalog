@@ -67,9 +67,12 @@ public class CatalogRemovalCounter(
             .Where(x => ids.Contains(x.CategoryId))
             .Select(x => x.Name)
             .ToListAsync();
+        // The catalog a link goes into, as the storefront follows it (ProductSetupService.IntoCatalog, the platform's
+        // outlines): its target category's catalog, whatever target catalog the link names (the API saves any), and the
+        // target catalog for a link into a catalog's root.
         loss.LinksOut = await CountByAsync(repository.CategoryLinks
             .Where(x => ids.Contains(x.SourceCategoryId))
-            .Select(x => x.TargetCatalogId));
+            .Select(x => x.TargetCategoryId == null ? x.TargetCatalogId : x.TargetCategory.CatalogId));
         loss.LinksIn = await CountByAsync(repository.CategoryLinks
             .Where(x => ids.Contains(x.TargetCategoryId))
             .Select(x => x.SourceCategory.CatalogId));
@@ -157,13 +160,17 @@ public class CatalogRemovalCounter(
     }
 
     // Products of other catalogs linked into the catalog, or its categories linked from other catalogs: the index lists
-    // their products under this catalog too.
+    // their products under this catalog too. A link goes into the catalog as the storefront follows it
+    // (ProductSetupService.IntoCatalog): into one of its categories, whatever target catalog the link names, or into its
+    // root by the target catalog.
     protected virtual async Task<bool> HasLinksFromOtherCatalogsAsync(string catalogId)
     {
         using var repository = repositoryFactory();
 
-        return await repository.CategoryLinks.AnyAsync(x => x.TargetCatalogId == catalogId && x.SourceCategory.CatalogId != catalogId)
-            || await repository.CategoryItemRelations.AnyAsync(x => x.CatalogId == catalogId && x.CatalogItem.CatalogId != catalogId);
+        return await repository.CategoryLinks.AnyAsync(x => x.SourceCategory.CatalogId != catalogId &&
+                ((x.TargetCategoryId == null && x.TargetCatalogId == catalogId) || (x.TargetCategoryId != null && x.TargetCategory.CatalogId == catalogId)))
+            || await repository.CategoryItemRelations.AnyAsync(x => x.CatalogItem.CatalogId != catalogId &&
+                ((x.CategoryId == null && x.CatalogId == catalogId) || (x.CategoryId != null && x.Category.CatalogId == catalogId)));
     }
 
     protected virtual RangeFilter CreateSplitRange(string field, string pivot)
@@ -179,7 +186,8 @@ public class CatalogRemovalCounter(
         return new RangeFilter { FieldName = field, Values = [atOrAbove, below] };
     }
 
-    // Counts by key; a row without a key is not counted: a link saved through the API may have no target catalog id.
+    // Counts by key; a row without a key is not counted: a link into a catalog's root saved through the API may have no
+    // target catalog id.
     protected virtual async Task<IDictionary<string, int>> CountByAsync(IQueryable<string> keys)
     {
         var counts = await keys

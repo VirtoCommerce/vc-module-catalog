@@ -718,6 +718,25 @@ public class CatalogSetupToolsTests
         AssertNoLeak(result);
     }
 
+    // Printers' link into V's Office names X as its target catalog, as the API saves it: the storefront follows the link's
+    // category, so the removal is counted as a link into V.
+    [Fact]
+    public async Task ApplyCatalogChanges_RemovingACategory_CountsALinkUnderItsTargetCategorysCatalog()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.CategoryLinks.First(x => x.ListEntryId == PrintersX).CatalogId = CatalogX;
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await ApplyAsync(harness, CatalogBuilder(), CatalogX, new object[] { new { remove_category = new { category = "Printers" } } });
+
+        // Assert
+        var warnings = GetWarnings(result.EnsureSucceeded().Json);
+        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the links go with them, and that catalog no longer shows them.", warnings);
+        Assert.DoesNotContain(warnings, x => x.Contains("linked into catalog 'Office X'"));
+    }
+
     // catalog:read granted globally and catalog:categories:read limited to V: the categories of Y are the user's through the
     // fallback to catalog:read, so Y's category linked into Printers is counted and named, as V's link out of it is.
     [Fact]
@@ -818,6 +837,28 @@ public class CatalogSetupToolsTests
         // Arrange
         var data = new CatalogToolsTestData();
         data.CategoryLinks.Add(new CategoryLink { ListEntryId = ToolsY, ListEntryType = nameof(Category), CatalogId = CatalogX });
+        data.Properties.Add(CreateProperty("p-weight", "weight", PrintersX, PropertyValueType.Number));
+        data.PropertyValues.Add(new TestPropertyValue { ItemId = LaserPrinter, Name = "weight", Value = 2m });
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await ApplyAsync(harness, CatalogBuilder(), CatalogX, new object[] { new { remove_property = new { property = "weight" } } });
+
+        // Assert
+        Assert.Contains("Its values on the catalog's products and variations go with it; the search index cannot count them here.",
+            GetWarnings(result.EnsureSucceeded().Json));
+    }
+
+    // A link into a category of X that names Y as its target catalog, as the API saves it: the storefront follows the
+    // category, so the index lists the linked products under X, and the values of X's products cannot be told apart.
+    [Theory]
+    [InlineData(nameof(Category), ToolsY)]
+    [InlineData(nameof(CatalogProduct), Drill)]
+    public async Task ApplyCatalogChanges_RemovingAPropertyOfACatalogOthersLinkIntoACategoryOf_SaysItsValuesAreNotCounted(string linkedType, string linkedId)
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = linkedId, ListEntryType = linkedType, CatalogId = CatalogY, CategoryId = PrintersX });
         data.Properties.Add(CreateProperty("p-weight", "weight", PrintersX, PropertyValueType.Number));
         data.PropertyValues.Add(new TestPropertyValue { ItemId = LaserPrinter, Name = "weight", Value = 2m });
         await using var harness = CreateHarness(data);
