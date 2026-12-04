@@ -158,6 +158,12 @@ public class ProductSaveJob(
             result.PartlySavedCount++;
         }
 
+        CountImagesAndWarnings(result, row);
+    }
+
+    // The images a saved row links and the ones it names that were not uploaded, and its other warnings.
+    protected virtual void CountImagesAndWarnings(ProductSaveResult result, ProductSetupRow row)
+    {
         if (row.GetSection(CatalogProductSetupPart.PartName) is CatalogProductSection { Images: not null })
         {
             result.ImagesLinkedCount += row.Product.Images?.Count ?? 0;
@@ -193,9 +199,14 @@ public class ProductSaveJob(
     {
         var text = $"{JoinTitles(notSaved)} could not be saved; send the same rows again to finish.";
 
-        return saved.Count == 0
-            ? $"Its {text}"
-            : $"Its {JoinTitles(saved)} {(saved.Count == 1 ? "is" : "are")} saved, but its {text}";
+        if (saved.Count == 0)
+        {
+            return $"Its {text}";
+        }
+
+        var verb = saved.Count == 1 ? "is" : "are";
+
+        return $"Its {JoinTitles(saved)} {verb} saved, but its {text}";
     }
 
     // The rows of the approved change, or the rows the payload carries when the tool ran without a change.

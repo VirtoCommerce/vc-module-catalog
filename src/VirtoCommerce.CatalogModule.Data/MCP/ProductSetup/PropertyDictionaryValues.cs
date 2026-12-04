@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using VirtoCommerce.CatalogModule.Core.Model;
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
@@ -30,12 +31,9 @@ public class PropertyDictionaryValues
                 _byAlias.TryAdd(item.Alias, item);
             }
 
-            foreach (var localizedValue in item.LocalizedValues ?? [])
+            foreach (var value in (item.LocalizedValues ?? []).Select(x => x.Value).Where(x => x != null))
             {
-                if (localizedValue.Value != null)
-                {
-                    _byLocalizedValue.TryAdd(localizedValue.Value, item);
-                }
+                _byLocalizedValue.TryAdd(value, item);
             }
         }
 

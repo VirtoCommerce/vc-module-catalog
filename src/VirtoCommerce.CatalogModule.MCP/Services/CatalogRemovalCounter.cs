@@ -160,10 +160,12 @@ public class CatalogRemovalCounter(
     {
         using var repository = repositoryFactory();
 
-        return await repository.CategoryLinks.AnyAsync(x => x.SourceCategory.CatalogId != catalogId &&
-                ((x.TargetCategoryId == null && x.TargetCatalogId == catalogId) || (x.TargetCategoryId != null && x.TargetCategory.CatalogId == catalogId)))
-            || await repository.CategoryItemRelations.AnyAsync(x => x.CatalogItem.CatalogId != catalogId &&
-                ((x.CategoryId == null && x.CatalogId == catalogId) || (x.CategoryId != null && x.Category.CatalogId == catalogId)));
+        return await repository.CategoryLinks
+                .Where(x => x.SourceCategory.CatalogId != catalogId)
+                .AnyAsync(x => (x.TargetCategoryId == null && x.TargetCatalogId == catalogId) || (x.TargetCategoryId != null && x.TargetCategory.CatalogId == catalogId))
+            || await repository.CategoryItemRelations
+                .Where(x => x.CatalogItem.CatalogId != catalogId)
+                .AnyAsync(x => (x.CategoryId == null && x.CatalogId == catalogId) || (x.CategoryId != null && x.Category.CatalogId == catalogId));
     }
 
     protected virtual RangeFilter CreateSplitRange(string field, string pivot)
