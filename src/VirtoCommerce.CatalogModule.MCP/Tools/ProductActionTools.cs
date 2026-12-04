@@ -14,11 +14,9 @@ using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
-using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
-using VirtoCommerce.Platform.Core.Security;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
 using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security.Permissions;
 
@@ -38,6 +36,7 @@ public class ProductActionTools(
     ProductIndexingTexts indexingTexts,
     ProductChangeExamples examples,
     JobUserPrincipals principals)
+    : ProductBulkTools(access, jobDispatcher, principals)
 {
     public const string DeleteToolName = "delete_products";
     public const string TakeOffSaleToolName = "take_products_off_sale";
@@ -107,25 +106,19 @@ public class ProductActionTools(
     protected virtual async Task<object> RunAsync(RequestContext<CallToolRequestParams> context, string action, string mode, string storeId,
         string[] skus, int? expectedCount, bool dryRun)
     {
-        var user = context.User;
-        var view = await access.GetStoreViewAsync(user, storeId);
+        var (user, view) = await GetViewAsync(context, storeId);
         mode = CheckArguments(action, mode, skus, expectedCount);
 
         var rows = await planner.ResolveAsync(user, view, action, skus, isApprovedRun: !dryRun);
         // A change another user approved does only what its requester may do too.
-        var requesterId = context.GetPendingChangeRequesterId();
-        var requester = await principals.CreateRequesterAsync(requesterId, user.GetUserId());
+        var (requesterId, requester, requesterView) = await GetRequesterAsync(context, view);
         if (requester != null)
         {
-            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id, view.StoreCatalogs), action, skus, rows);
+            rows = await planner.RefuseForRequesterAsync(requester, requesterView, action, skus, rows);
         }
 
         var plan = await planner.PlanAsync(user, view, action, mode, rows, isApprovedRun: !dryRun);
-
-        if (!rows.Any(x => !x.IsRefused && x.HasChanges))
-        {
-            throw new McpException(GetNothingToChangeMessage(rows));
-        }
+        EnsureChanges(rows);
 
         // The dry run answers with the preview, which the submitted change keeps; the approved run with the job handle alone.
         if (dryRun)
@@ -133,21 +126,13 @@ public class ProductActionTools(
             return await CreatePreviewAsync(user, view, action, mode, plan);
         }
 
-        var payload = AbstractTypeFactory<ProductActionJobPayload>.TryCreateInstance();
-        payload.PendingChangeId = context.GetExecutedPendingChangeId();
-        payload.StoreId = view.Store.Id;
-        payload.UserId = user.GetUserId();
-        payload.RequesterId = requesterId;
+        var payload = CreatePayload<ProductActionJobPayload>(context, view, requesterId);
         payload.Action = action;
         payload.Mode = mode;
         // The approved change keeps the names; a call without a change carries them in the job itself.
         payload.Skus = payload.PendingChangeId == null ? skus : null;
 
-        var request = AbstractTypeFactory<McpJobRequest>.TryCreateInstance();
-        request.Title = GetTitle(action, mode, skus.Length, view.Store.Name);
-        request.TotalCount = skus.Length;
-
-        return await jobDispatcher.EnqueueAsync<ProductActionJob>(context, payload, request);
+        return await EnqueueAsync<ProductActionJob>(context, payload, GetTitle(action, mode, skus.Length, view.Store.Name), skus.Length);
     }
 
     // The arguments, checked after the store and before any product is read; the mode in lower case.
@@ -169,27 +154,12 @@ public class ProductActionTools(
             throw new McpException("skus is empty: name the products, each by its SKU, and their number as expected_count.");
         }
 
-        if (expectedCount == null)
-        {
-            throw new McpException("expected_count is required: the number of products the call names, so products lost on the way are found.");
-        }
-
-        if (expectedCount != skus.Length)
-        {
-            throw new McpException(string.Create(CultureInfo.InvariantCulture,
-                $"expected {expectedCount:N0} products, received {skus.Length:N0}: products were lost on the way. Send the call again."));
-        }
-
-        if (skus.Length > MaxProducts)
-        {
-            throw new McpException(string.Create(CultureInfo.InvariantCulture,
-                $"{skus.Length:N0} products were named; a call takes at most {MaxProducts:N0}. Send them in several calls."));
-        }
+        CheckCount(expectedCount, skus.Length, MaxProducts, "products", "names", "named");
 
         return mode;
     }
 
-    protected virtual string GetNothingToChangeMessage(IList<ProductSetupRow> rows)
+    protected override string GetNothingToChangeMessage(IList<ProductSetupRow> rows)
     {
         var refused = rows.Where(x => x.IsRefused).ToList();
         if (refused.Count == 0)

@@ -26,8 +26,15 @@ public class StorefrontProductIndex(ISearchProvider searchProvider)
     {
         ArgumentException.ThrowIfNullOrEmpty(catalogId);
 
+        return await CountAsync(new[] { GetOutlineFilter(catalogId), GetProductFilter(), GetListedFilter(now) }.And());
+    }
+
+    // How many product documents of the search index the filter matches: one query, whatever their number. Every count of
+    // the index the tools give is this one.
+    public virtual async Task<long> CountAsync(IFilter filter)
+    {
         var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
-        request.Filter = new[] { GetOutlineFilter(catalogId), GetProductFilter(), GetListedFilter(now) }.And();
+        request.Filter = filter;
         request.Skip = 0;
         // One document, not none: the Elasticsearch provider of NEST counts past 10,000 only when a document is asked for.
         request.Take = 1;

@@ -15,7 +15,6 @@ using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Jobs;
 using VirtoCommerce.SearchModule.Core.Model;
-using VirtoCommerce.SearchModule.Core.Services;
 
 namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 
@@ -34,10 +33,10 @@ public class ProductSaveJob(
     CatalogAccess access,
     ProductSavePlanner planner,
     IProductSetupService setupService,
-    ISearchProvider searchProvider,
+    StorefrontProductIndex index,
     ProductIndexingTexts indexingTexts,
     ILogger<ProductSaveJob> logger)
-    : IBackgroundJobHandler<ProductSaveJobPayload>
+    : ProductBulkJob(pendingChangeService, principals, access), IBackgroundJobHandler<ProductSaveJobPayload>
 {
     public const int BatchSize = 100;
 
@@ -50,12 +49,7 @@ public class ProductSaveJob(
         ArgumentNullException.ThrowIfNull(context);
 
         var products = await GetProductsAsync(payload);
-        var user = await principals.CreateAsync(payload.UserId)
-            ?? throw new InvalidOperationException("The user the change runs as no longer exists or is locked out.");
-        var requester = await principals.CreateRequesterAsync(payload.RequesterId, payload.UserId);
-        var view = await access.GetStoreViewAsync(user, payload.StoreId);
-        // The store's catalogs are worked out once for the run: the requester's view and every batch take the user's.
-        var requesterView = requester == null ? null : await access.GetStoreViewAsync(requester, payload.StoreId, view.StoreCatalogs);
+        var (user, view, requester, requesterView) = await SignInAsync(payload);
         var result = AbstractTypeFactory<ProductSaveResult>.TryCreateInstance();
         result.RowCount = products.Count;
         var refusedSkus = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -68,9 +62,7 @@ public class ProductSaveJob(
             await SaveBatchAsync(user, view, requester, requesterView, batch, result, refusedSkus, changedIds);
             processed += batch.Length;
 
-            // The result first: a progress save writes the result recorded so far.
-            await SetResultAsync(context, result, cancellationToken);
-            await context.Progress.Report(new JobProgressInfo { ProcessedCount = processed, TotalCount = products.Count, Message = GetProgressMessage(result, processed) }, cancellationToken);
+            await ReportAsync(context, result, processed, products.Count, GetProgressMessage(result, processed), cancellationToken);
         }
 
         result.Index = await GetIndexTextAsync(changedIds);
@@ -208,17 +200,7 @@ public class ProductSaveJob(
     // The rows of the approved change, or the rows the payload carries when the tool ran without a change.
     protected virtual async Task<IList<JsonElement>> GetProductsAsync(ProductSaveJobPayload payload)
     {
-        if (payload.Products != null)
-        {
-            return payload.Products;
-        }
-
-        var change = await pendingChangeService.GetByIdAsync(payload.PendingChangeId)
-            ?? throw new InvalidOperationException($"The approved change '{payload.PendingChangeId}' whose rows the job saves was not found.");
-
-        using var arguments = JsonDocument.Parse(change.Arguments);
-
-        return arguments.RootElement.GetProperty("products").EnumerateArray().Select(x => x.Clone()).ToList();
+        return payload.Products ?? await GetChangeListAsync(payload.PendingChangeId, "products", "rows the job saves");
     }
 
     // The rows with their places in the call: products first, then variations, each in the call's order, so a variation's
@@ -246,11 +228,7 @@ public class ProductSaveJob(
         {
             foreach (var batch in ids.Chunk(IndexCountBatchSize))
             {
-                var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
-                request.Filter = new IdsFilter { Values = batch };
-                // The provider of Elasticsearch through NEST counts exactly only when one document is asked for.
-                request.Take = 1;
-                indexed += (await searchProvider.SearchAsync(KnownDocumentTypes.Product, request)).TotalCount;
+                indexed += await index.CountAsync(new IdsFilter { Values = batch });
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -283,14 +261,6 @@ public class ProductSaveJob(
         var titles = parts.Select(x => x.Title.ToLowerInvariant()).ToList();
 
         return titles.Count == 1 ? titles[0] : $"{string.Join(", ", titles.Take(titles.Count - 1))} and {titles[^1]}";
-    }
-
-    protected static async Task SetResultAsync(IJobExecutionContext context, ProductSaveResult result, CancellationToken cancellationToken)
-    {
-        if (context is IMcpJobResultContext results)
-        {
-            await results.SetResultAsync(result, cancellationToken);
-        }
     }
 
     protected static ProductRowNote CreateNote(int number, string sku, string reason)

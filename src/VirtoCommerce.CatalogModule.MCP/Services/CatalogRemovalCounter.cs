@@ -24,6 +24,7 @@ namespace VirtoCommerce.CatalogModule.MCP.Services;
 public class CatalogRemovalCounter(
     Func<ICatalogRepository> repositoryFactory,
     ISearchProvider searchProvider,
+    StorefrontProductIndex index,
     IOptions<SearchOptions> searchOptions,
     ILogger<CatalogRemovalCounter> logger)
 {
@@ -115,17 +116,9 @@ public class CatalogRemovalCounter(
             return null;
         }
 
-        var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
-        request.Filter = new[] { FiltersHelper.CreateTermFilter(CatalogField, catalogId), filter }.And();
-        request.Skip = 0;
-        // The Elasticsearch provider of NEST counts past 10,000 only when a document is asked for.
-        request.Take = 1;
-
         try
         {
-            var response = await searchProvider.SearchAsync(KnownDocumentTypes.Product, request);
-
-            return response?.TotalCount;
+            return await index.CountAsync(new[] { FiltersHelper.CreateTermFilter(CatalogField, catalogId), filter }.And());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

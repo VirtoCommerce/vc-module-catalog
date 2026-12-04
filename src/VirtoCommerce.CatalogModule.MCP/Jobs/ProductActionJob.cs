@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Security.Claims;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -34,7 +33,7 @@ public class ProductActionJob(
     IItemService itemService,
     ProductIndexingTexts indexingTexts,
     ILogger<ProductActionJob> logger)
-    : IBackgroundJobHandler<ProductActionJobPayload>
+    : ProductBulkJob(pendingChangeService, principals, access), IBackgroundJobHandler<ProductActionJobPayload>
 {
     public const int BatchSize = 100;
 
@@ -44,18 +43,13 @@ public class ProductActionJob(
         ArgumentNullException.ThrowIfNull(context);
 
         var skus = await GetSkusAsync(payload);
-        var user = await principals.CreateAsync(payload.UserId)
-            ?? throw new InvalidOperationException("The user the change runs as no longer exists or is locked out.");
-        var requester = await principals.CreateRequesterAsync(payload.RequesterId, payload.UserId);
-        var view = await access.GetStoreViewAsync(user, payload.StoreId);
+        var (user, view, requester, requesterView) = await SignInAsync(payload);
         var result = CreateResult(payload.Action, skus.Count);
 
         var rows = await planner.ResolveAsync(user, view, payload.Action, skus, isApprovedRun: true);
         if (requester != null)
         {
-            // The store's catalogs are worked out once for the run: the requester's view and every batch take the user's.
-            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, payload.StoreId, view.StoreCatalogs), payload.Action,
-                skus, rows);
+            rows = await planner.RefuseForRequesterAsync(requester, requesterView, payload.Action, skus, rows);
         }
 
         foreach (var row in rows.Where(x => x.IsRefused))
@@ -72,9 +66,7 @@ public class ProductActionJob(
             await RunBatchAsync(user, view, payload, batch, result);
             processed += batch.Length;
 
-            // The result first: a progress save writes the result recorded so far.
-            await SetResultAsync(context, result, cancellationToken);
-            await context.Progress.Report(new JobProgressInfo { ProcessedCount = processed, TotalCount = skus.Count, Message = GetProgressMessage(result, processed) }, cancellationToken);
+            await ReportAsync(context, result, processed, skus.Count, GetProgressMessage(result, processed), cancellationToken);
         }
 
         result.Storefront = await indexingTexts.GetIndexingSentenceAsync();
@@ -161,17 +153,7 @@ public class ProductActionJob(
     // The names of the approved change, or the names the payload carries when the tool ran without a change.
     protected virtual async Task<IList<string>> GetSkusAsync(ProductActionJobPayload payload)
     {
-        if (payload.Skus != null)
-        {
-            return payload.Skus;
-        }
-
-        var change = await pendingChangeService.GetByIdAsync(payload.PendingChangeId)
-            ?? throw new InvalidOperationException($"The approved change '{payload.PendingChangeId}' whose products the job changes was not found.");
-
-        using var arguments = JsonDocument.Parse(change.Arguments);
-
-        return arguments.RootElement.GetProperty("skus").EnumerateArray().Select(x => x.GetString()).ToList();
+        return payload.Skus ?? (await GetChangeListAsync(payload.PendingChangeId, "skus", "products the job changes")).Select(x => x.GetString()).ToList();
     }
 
     protected virtual ProductActionResult CreateResult(string action, int count)
@@ -201,14 +183,6 @@ public class ProductActionJob(
 
         return string.Create(CultureInfo.InvariantCulture,
             $"{processed:N0} of {result.ProductCount:N0} products: {done}, {result.RefusedCount:N0} refused, {result.FailedCount:N0} failed.");
-    }
-
-    protected static async Task SetResultAsync(IJobExecutionContext context, ProductActionResult result, CancellationToken cancellationToken)
-    {
-        if (context is IMcpJobResultContext results)
-        {
-            await results.SetResultAsync(result, cancellationToken);
-        }
     }
 
     protected static void AddNote(IList<ProductRowNote> notes, ProductSetupRow row, string reason = null)

@@ -32,15 +32,7 @@ public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProduct
             return 0;
         }
 
-        var request = AbstractTypeFactory<SearchRequest>.TryCreateInstance();
-        request.Filter = GetFilters(view, outline).Append(filter).Where(x => x != null).And();
-        request.Skip = 0;
-        // One document, not none: the Elasticsearch provider of NEST counts past 10,000 only when a document is asked for.
-        request.Take = 1;
-
-        var response = await searchProvider.SearchAsync(KnownDocumentTypes.Product, request);
-
-        return response?.TotalCount ?? 0;
+        return await storefront.CountAsync(GetFilters(view, outline).Append(filter).Where(x => x != null).And());
     }
 
     // One page of the user's products of the store: their ids in the index's order, and how many match.

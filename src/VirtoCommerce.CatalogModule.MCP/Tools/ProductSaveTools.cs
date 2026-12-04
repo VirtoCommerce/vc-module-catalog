@@ -15,11 +15,9 @@ using VirtoCommerce.CatalogModule.MCP.Models;
 using VirtoCommerce.CatalogModule.MCP.Services;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Attributes;
-using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.MCP.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
-using VirtoCommerce.Platform.Core.Security;
 using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Security.Permissions;
 using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security.Permissions;
 
@@ -39,6 +37,7 @@ public class ProductSaveTools(
     ProductIndexingTexts indexingTexts,
     ProductChangeExamples examples,
     JobUserPrincipals principals)
+    : ProductBulkTools(access, jobDispatcher, principals)
 {
     // The most rows a call takes: the dry run plans all of them before the call answers.
     public const int MaxRows = 5000;
@@ -74,23 +73,18 @@ public class ProductSaveTools(
             "as products and their count as expected_count. Without the hook, send products instead.")] string products_file = null,
         bool dryRun = false)
     {
-        var user = context.User;
-        var view = await access.GetStoreViewAsync(user, store_id);
+        var (user, view) = await GetViewAsync(context, store_id);
         CheckArguments(expected_count, products, products_file);
 
         var rows = await planner.PlanAsync(user, view, products, isApprovedRun: !dryRun);
         // A change another user approved saves only what its requester may save too.
-        var requesterId = context.GetPendingChangeRequesterId();
-        var requester = await principals.CreateRequesterAsync(requesterId, user.GetUserId());
+        var (requesterId, requester, requesterView) = await GetRequesterAsync(context, view);
         if (requester != null)
         {
-            rows = await planner.RefuseForRequesterAsync(requester, await access.GetStoreViewAsync(requester, view.Store.Id, view.StoreCatalogs), products, rows);
+            rows = await planner.RefuseForRequesterAsync(requester, requesterView, products, rows);
         }
 
-        if (!rows.Any(x => !x.IsRefused && x.HasChanges))
-        {
-            throw new McpException(GetNothingToChangeMessage(rows));
-        }
+        EnsureChanges(rows);
 
         // The dry run answers with the preview, which the submitted change keeps; the approved run with the job handle alone.
         if (dryRun)
@@ -98,19 +92,12 @@ public class ProductSaveTools(
             return await CreatePreviewAsync(user, view, rows);
         }
 
-        var payload = AbstractTypeFactory<ProductSaveJobPayload>.TryCreateInstance();
-        payload.PendingChangeId = context.GetExecutedPendingChangeId();
-        payload.StoreId = view.Store.Id;
-        payload.UserId = user.GetUserId();
-        payload.RequesterId = requesterId;
+        var payload = CreatePayload<ProductSaveJobPayload>(context, view, requesterId);
         // The approved change keeps the rows; a call without a change carries them in the job itself.
         payload.Products = payload.PendingChangeId == null ? products : null;
 
-        var request = AbstractTypeFactory<McpJobRequest>.TryCreateInstance();
-        request.Title = string.Create(CultureInfo.InvariantCulture, $"Save {products.Count:N0} products in store '{view.Store.Name}'");
-        request.TotalCount = products.Count;
-
-        return await jobDispatcher.EnqueueAsync<ProductSaveJob>(context, payload, request);
+        return await EnqueueAsync<ProductSaveJob>(context, payload, string.Create(CultureInfo.InvariantCulture,
+            $"Save {products.Count:N0} products in store '{view.Store.Name}'"), products.Count);
     }
 
     protected virtual void CheckArguments(int? expectedCount, List<JsonElement> products, string productsFile)
@@ -126,25 +113,10 @@ public class ProductSaveTools(
             throw new McpException("products is empty: send the rows, each { \"sku\": ..., ... }, and their number as expected_count.");
         }
 
-        if (expectedCount == null)
-        {
-            throw new McpException("expected_count is required: the number of rows the call holds, so rows lost on the way are found.");
-        }
-
-        if (expectedCount != products.Count)
-        {
-            throw new McpException(string.Create(CultureInfo.InvariantCulture,
-                $"expected {expectedCount:N0} rows, received {products.Count:N0}: rows were lost on the way. Send the call again."));
-        }
-
-        if (products.Count > MaxRows)
-        {
-            throw new McpException(string.Create(CultureInfo.InvariantCulture,
-                $"{products.Count:N0} rows were sent; a call takes at most {MaxRows:N0}. Send them in several calls."));
-        }
+        CheckCount(expectedCount, products.Count, MaxRows, "rows", "holds", "sent");
     }
 
-    protected virtual string GetNothingToChangeMessage(IList<ProductSetupRow> rows)
+    protected override string GetNothingToChangeMessage(IList<ProductSetupRow> rows)
     {
         var refused = rows.Where(x => x.IsRefused).ToList();
         if (refused.Count == 0)
