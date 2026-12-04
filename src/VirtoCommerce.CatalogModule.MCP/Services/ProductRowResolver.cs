@@ -179,12 +179,14 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
     }
 
     // The one category of a physical catalog linked directly into an own category of the store's virtual catalog, which a
-    // product of that own category goes into; with the refusal when none or several are linked in.
+    // product of that own category goes into; with the refusal when none or several are linked in. Every category linked
+    // in counts, however many subcategories the own category has.
     protected virtual async Task<(CatalogTreeNode Node, string Error)> GetLinkedCategoryAsync(ClaimsPrincipal user, CatalogStoreView view, CatalogTreeNode node,
         bool isApprovedRun)
     {
-        var (children, _, _) = await tree.GetChildrenAsync(user, view.StoreCatalog, node, CategoryResponseGroup);
-        var linked = children.Where(x => x.IsLinked && !x.Category.CatalogId.EqualsIgnoreCase(view.StoreCatalog.Id)).ToList();
+        var linked = (await tree.GetLinkedChildrenAsync(user, view.StoreCatalog, node))
+            .Where(x => !x.Category.CatalogId.EqualsIgnoreCase(view.StoreCatalog.Id))
+            .ToList();
 
         if (linked.Count == 1)
         {

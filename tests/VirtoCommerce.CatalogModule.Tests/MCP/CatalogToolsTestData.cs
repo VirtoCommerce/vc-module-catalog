@@ -83,6 +83,9 @@ public class CatalogToolsTestData
     // The response group of every product read, in order.
     public List<string> ProductReads { get; } = [];
 
+    // Every category search and link search, in order, with its page: "categories 0+500", "links 500+500".
+    public List<string> Searches { get; } = [];
+
     // The search provider the installation is configured with.
     public string SearchProvider { get; set; } = "Lucene";
 

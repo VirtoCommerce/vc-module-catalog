@@ -535,6 +535,7 @@ public static class CatalogToolsTestContext
         return searchService.Object;
     }
 
+    // As CategorySearchService pages: by name, then by id; each search is logged with its Skip and Take.
     private static ICategorySearchService CreateCategorySearchService(CatalogToolsTestData data)
     {
         var searchService = new Mock<ICategorySearchService>();
@@ -542,9 +543,12 @@ public static class CatalogToolsTestContext
             .Setup(x => x.SearchAsync(It.IsAny<CategorySearchCriteria>(), It.IsAny<bool>()))
             .ReturnsAsync((CategorySearchCriteria criteria, bool _) =>
             {
+                data.Searches.Add($"categories {criteria.Skip}+{criteria.Take}");
                 var found = data.Categories
                     .Where(x => criteria.CatalogIds.IsNullOrEmpty() || criteria.CatalogIds.Contains(x.CatalogId))
                     .Where(x => criteria.SearchOnlyInRoot ? x.ParentId == null : criteria.CategoryId == null || x.ParentId == criteria.CategoryId)
+                    .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(x => x.Id, StringComparer.Ordinal)
                     .ToList();
 
                 return new CategorySearchResult { TotalCount = found.Count, Results = found.Skip(criteria.Skip).Take(criteria.Take).Select(x => LoadCategory(data, x)).ToList() };
@@ -664,12 +668,15 @@ public static class CatalogToolsTestContext
             .ReturnsAsync((LinkSearchCriteria criteria) =>
             {
                 // As LinkSearchService: category ids match links into those categories; catalog ids only links into a root.
+                // Pages go by the linked category's or product's id; each search is logged with its Skip and Take.
+                data.Searches.Add($"links {criteria.Skip}+{criteria.Take}");
                 var found = data.CategoryLinks
                     .Where(x => x.ListEntryType.EqualsIgnoreCase(criteria.ObjectType))
                     .Where(x => criteria.ObjectIds.IsNullOrEmpty() || criteria.ObjectIds.Contains(x.ListEntryId))
                     .Where(x => !criteria.CategoryIds.IsNullOrEmpty()
                         ? criteria.CategoryIds.Contains(x.CategoryId)
                         : criteria.CatalogIds.IsNullOrEmpty() || (criteria.CatalogIds.Contains(x.CatalogId) && x.CategoryId == null))
+                    .OrderBy(x => x.ListEntryId, StringComparer.Ordinal)
                     .ToList();
 
                 return new LinkSearchResult { TotalCount = found.Count, Results = found.Skip(criteria.Skip).Take(criteria.Take).ToList() };

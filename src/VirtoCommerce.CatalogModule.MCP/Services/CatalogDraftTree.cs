@@ -282,8 +282,12 @@ public class CatalogDraftTree(
         }
     }
 
+    // The categories linked into a category, or into the catalog's root, that the user may read: the link search read to
+    // its end, a page at a time, as the own subcategories are.
     protected virtual async Task<IList<Category>> GetLinkedChildrenAsync(CatalogDraft draft, CatalogDraftCategory parent)
     {
+        var linked = new List<Category>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var criteria = AbstractTypeFactory<LinkSearchCriteria>.TryCreateInstance();
         criteria.ObjectType = nameof(Category);
         criteria.Take = PageSize;
@@ -298,10 +302,23 @@ public class CatalogDraftTree(
             criteria.CategoryIds = [parent.Key];
         }
 
-        var ids = (await linkSearchService.SearchAsync(criteria)).Results.Select(x => x.ListEntryId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var linked = ids.Count == 0 ? [] : await categoryService.GetAsync(ids, CategoryResponseGroup.Info.ToString());
+        while (true)
+        {
+            var page = await linkSearchService.SearchAsync(criteria);
+            var ids = page.Results.Select(x => x.ListEntryId).Where(seen.Add).ToList();
 
-        return await access.FilterAllowedAsync(draft.User, linked, CatalogPermissions.CategoriesRead);
+            if (ids.Count > 0)
+            {
+                linked.AddRange(await categoryService.GetAsync(ids, CategoryResponseGroup.Info.ToString()));
+            }
+
+            if (page.Results.Count < PageSize)
+            {
+                return await access.FilterAllowedAsync(draft.User, linked, CatalogPermissions.CategoriesRead);
+            }
+
+            criteria.Skip += PageSize;
+        }
     }
 
     // A saved category read into the draft. A linked one is kept out of the draft's list of the catalog's categories: it

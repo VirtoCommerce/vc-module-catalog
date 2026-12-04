@@ -16,17 +16,20 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
 // A catalog's categories as customers browse it: under each category, its subcategories and the categories linked into it
-// from other catalogs, which the user may read. Each step reads the categories of one level, so the cost grows with the
-// categories shown, never with the catalog. A walk keeps the categories it has seen, as links saved through the API may
-// close a loop.
+// from other catalogs, which the user may read. Each step reads the categories of one level: a listing at most
+// MaxChildrenPerCategory of them, a path every one, a page at a time; so the cost grows with the levels read, never with
+// the catalog. A walk keeps the categories it has seen, as links saved through the API may close a loop.
 public class CatalogTree(
     ICategorySearchService categorySearchService,
     ICategoryService categoryService,
     ILinkSearchService linkSearchService,
     CatalogAccess access)
 {
-    // The most categories read under one category; a category with more is cut, and the answer says so.
+    // The most categories a listing reads under one category; a category with more is cut, and the answer says so.
     public const int MaxChildrenPerCategory = 500;
+
+    // A page of the categories read under one category when every one of them counts, as for a path.
+    public const int PageSize = 500;
 
     public const string PathSeparator = ProductCategoryPaths.PathSeparator;
 
@@ -35,28 +38,13 @@ public class CatalogTree(
     public virtual async Task<(IList<CatalogTreeNode> Children, bool LinksLeftOut, bool Cut)> GetChildrenAsync(ClaimsPrincipal user, Catalog catalog,
         CatalogTreeNode parent, string responseGroup)
     {
-        var criteria = AbstractTypeFactory<CategorySearchCriteria>.TryCreateInstance();
-        criteria.CatalogId = parent == null ? catalog.Id : parent.Category.CatalogId;
-        criteria.CategoryId = parent?.Category.Id;
-        criteria.SearchOnlyInRoot = parent == null;
-        criteria.ResponseGroup = responseGroup;
+        var criteria = CreateChildrenCriteria(catalog, parent, responseGroup);
         criteria.Take = MaxChildrenPerCategory + 1;
         // A store's tree may be a catalog the user may not read, whose own categories stay hidden too.
         var own = await access.FilterAllowedAsync(user, (await categorySearchService.SearchAsync(criteria)).Results, CatalogPermissions.CategoriesRead);
 
-        var linkCriteria = AbstractTypeFactory<LinkSearchCriteria>.TryCreateInstance();
-        linkCriteria.ObjectType = nameof(Category);
+        var linkCriteria = CreateLinkCriteria(catalog, parent);
         linkCriteria.Take = MaxChildrenPerCategory + 1;
-
-        if (parent == null)
-        {
-            // Links into the catalog's root.
-            linkCriteria.CatalogIds = [catalog.Id];
-        }
-        else
-        {
-            linkCriteria.CategoryIds = [parent.Category.Id];
-        }
 
         var linkedIds = (await linkSearchService.SearchAsync(linkCriteria)).Results.Select(x => x.ListEntryId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var linked = linkedIds.Count == 0 ? [] : await categoryService.GetAsync(linkedIds, responseGroup);
@@ -70,6 +58,33 @@ public class CatalogTree(
         var cut = own.Count + readableLinked.Count > MaxChildrenPerCategory;
 
         return (children, readableLinked.Count < linked.Count, cut);
+    }
+
+    // The categories directly under a node, or under the catalog's root, whose name is the name, ignoring case: among all
+    // its own subcategories and all the categories linked into it that the user may read, as a path names a category
+    // wherever it stands among them, also past the ones a listing shows. Every category of the level is read, a page at a
+    // time, with its basic fields; the ones of the name are read again with the response group.
+    public virtual async Task<IList<CatalogTreeNode>> FindChildrenAsync(ClaimsPrincipal user, Catalog catalog, CatalogTreeNode parent, string name,
+        string responseGroup)
+    {
+        var own = (await SearchAllOwnChildrenAsync(catalog, parent)).Where(x => x.Name.EqualsIgnoreCase(name)).ToList();
+        var linked = (await GetAllLinkedChildrenAsync(catalog, parent)).Where(x => x.Name.EqualsIgnoreCase(name)).ToList();
+
+        return (await CreateNodesAsync(user, catalog, parent, own, isLinked: false, responseGroup))
+            .Concat(await CreateNodesAsync(user, catalog, parent, linked, isLinked: true, responseGroup))
+            .ToList();
+    }
+
+    // All the categories linked into a node, or into the catalog's root, that the user may read, also past the ones a
+    // listing shows, ordered by name; with their basic fields.
+    public virtual async Task<IList<CatalogTreeNode>> GetLinkedChildrenAsync(ClaimsPrincipal user, Catalog catalog, CatalogTreeNode parent)
+    {
+        var readable = await access.FilterAllowedAsync(user, await GetAllLinkedChildrenAsync(catalog, parent), CatalogPermissions.CategoriesRead);
+
+        return readable
+            .Select(x => CreateNode(catalog, parent, x, isLinked: true))
+            .OrderBy(x => x.Category.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     // The categories under a node, or under the catalog's root, level by level, at most maxCount of them and maxDepth levels
@@ -180,8 +195,9 @@ public class CatalogTree(
         return node;
     }
 
-    // Walks the path from the catalog's root, one level at a time. A name that two categories of a level share is refused
-    // with their ids; in an approved run, read with the approver's access, with their count.
+    // Walks the path from the catalog's root, one level at a time, among every category of the level (FindChildrenAsync). A
+    // name that two categories of a level share is refused with their ids; in an approved run, read with the approver's
+    // access, with their count.
     protected virtual async Task<CatalogTreeNode> FindByPathAsync(ClaimsPrincipal user, Catalog catalog, string path, string responseGroup, bool isApprovedRun)
     {
         var names = path.Split('>', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -189,8 +205,7 @@ public class CatalogTree(
 
         foreach (var name in names)
         {
-            var (children, _, _) = await GetChildrenAsync(user, catalog, node, responseGroup);
-            var matches = children.Where(x => x.Category.Name.EqualsIgnoreCase(name)).ToList();
+            var matches = await FindChildrenAsync(user, catalog, node, name, responseGroup);
 
             if (matches.Count > 1)
             {
@@ -207,6 +222,107 @@ public class CatalogTree(
         }
 
         return node;
+    }
+
+    // The criteria of a node's own subcategories, or of the catalog's root categories.
+    protected virtual CategorySearchCriteria CreateChildrenCriteria(Catalog catalog, CatalogTreeNode parent, string responseGroup)
+    {
+        var criteria = AbstractTypeFactory<CategorySearchCriteria>.TryCreateInstance();
+        criteria.CatalogId = parent == null ? catalog.Id : parent.Category.CatalogId;
+        criteria.CategoryId = parent?.Category.Id;
+        criteria.SearchOnlyInRoot = parent == null;
+        criteria.ResponseGroup = responseGroup;
+
+        return criteria;
+    }
+
+    // The criteria of the category links into a node, or into the catalog's root.
+    protected virtual LinkSearchCriteria CreateLinkCriteria(Catalog catalog, CatalogTreeNode parent)
+    {
+        var criteria = AbstractTypeFactory<LinkSearchCriteria>.TryCreateInstance();
+        criteria.ObjectType = nameof(Category);
+
+        if (parent == null)
+        {
+            // Links into the catalog's root.
+            criteria.CatalogIds = [catalog.Id];
+        }
+        else
+        {
+            criteria.CategoryIds = [parent.Category.Id];
+        }
+
+        return criteria;
+    }
+
+    // All the own subcategories of a node, or all the catalog's root categories, with their basic fields: the category
+    // search read to its end, a page at a time.
+    protected virtual async Task<IList<Category>> SearchAllOwnChildrenAsync(Catalog catalog, CatalogTreeNode parent)
+    {
+        var result = new List<Category>();
+        var criteria = CreateChildrenCriteria(catalog, parent, CategoryResponseGroup.Info.ToString());
+        criteria.Take = PageSize;
+
+        while (true)
+        {
+            var page = await categorySearchService.SearchAsync(criteria);
+            result.AddRange(page.Results);
+
+            if (page.Results.Count < PageSize)
+            {
+                return result;
+            }
+
+            criteria.Skip += PageSize;
+        }
+    }
+
+    // All the categories linked into a node, or into the catalog's root, with their basic fields: the link search read to
+    // its end, a page at a time, and the categories of each page, as links carry no name.
+    protected virtual async Task<IList<Category>> GetAllLinkedChildrenAsync(Catalog catalog, CatalogTreeNode parent)
+    {
+        var result = new List<Category>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var criteria = CreateLinkCriteria(catalog, parent);
+        criteria.Take = PageSize;
+
+        while (true)
+        {
+            var page = await linkSearchService.SearchAsync(criteria);
+            var ids = page.Results.Select(x => x.ListEntryId).Where(seen.Add).ToList();
+
+            if (ids.Count > 0)
+            {
+                result.AddRange(await categoryService.GetAsync(ids, CategoryResponseGroup.Info.ToString()));
+            }
+
+            if (page.Results.Count < PageSize)
+            {
+                return result;
+            }
+
+            criteria.Skip += PageSize;
+        }
+    }
+
+    // The nodes of the categories the user may read, each read again with the response group, in the categories' order.
+    protected virtual async Task<IList<CatalogTreeNode>> CreateNodesAsync(ClaimsPrincipal user, Catalog catalog, CatalogTreeNode parent,
+        IList<Category> categories, bool isLinked, string responseGroup)
+    {
+        var readable = await access.FilterAllowedAsync(user, categories, CatalogPermissions.CategoriesRead);
+
+        if (readable.Count == 0)
+        {
+            return [];
+        }
+
+        var loaded = (await categoryService.GetAsync(readable.Select(x => x.Id).ToList(), responseGroup))
+            .ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase);
+
+        return readable
+            .Where(x => loaded.ContainsKey(x.Id))
+            .Select(x => CreateNode(catalog, parent, loaded[x.Id], isLinked))
+            .ToList();
     }
 
     protected virtual CatalogTreeNode CreateNode(Catalog catalog, CatalogTreeNode parent, Category category, bool isLinked)
