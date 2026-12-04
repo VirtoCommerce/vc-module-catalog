@@ -1,4 +1,4 @@
-import { DiagnosticsClient } from "@vc-shell/framework";
+import { DiagnosticsClient, absoluteUrl } from "@vc-shell/framework";
 import { ref } from "vue";
 import {
   AutomaticLinkQueryClient,
@@ -117,15 +117,8 @@ export const clone = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stri
 export const keepValues = (fresh?: Property[], current?: Property[]) =>
   fresh?.map((p) => ({ ...p, values: current?.find((c) => c.id === p.id)?.values ?? p.values }));
 
-/**
- * Display URL of a catalog image/asset. The API returns absolute URLs when the asset provider has a public URL;
- * a relative one ("assets/...") resolved against the platform root in the legacy admin, but would resolve against
- * /apps/admin-shell/ here, so it is made root-relative. Only for display: saved data keeps the API value.
- */
-export function assetUrl(url?: string | null) {
-  if (!url || /^([a-z][a-z0-9+.-]*:|\/)/i.test(url)) return url ?? undefined;
-  return "/" + url;
-}
+/** Display URL of a catalog image/asset: a relative one ("assets/...") resolves against the platform root. Saved data keeps the API value. */
+export const assetUrl = (url?: string | null) => (url ? absoluteUrl(url) : (url ?? undefined));
 
 /** string[] <-> VcMultivalue items (free-text chips are labelled by `title`) */
 export const toChips = (values?: string[] | null) => options(values ?? []) as { id?: string }[];
