@@ -22,9 +22,12 @@ namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 // The job of an approved save_products. It reads the rows from the approved change, so they are kept once, and saves them
 // in batches of 100 in the call's order, a product before its variations. Each batch is planned on the data of that
 // moment, as the approver, and as the requester when another user approved the change, so it saves only what both may
-// save; then it is applied part by part. A batch that fails counts its rows as failed and the next one goes on: the same
-// call sent again finishes the job, as rows are matched by SKU. The result names every refused and failed row and every
-// image not found, by the rows of the call.
+// save; then it is applied part by part. A batch whose products cannot be saved counts its rows as failed and the next
+// one goes on: the same call sent again finishes the job, as rows are matched by SKU. A part after Catalog's that fails,
+// such as the price, leaves the batch's products saved: a row of which something was saved counts as created or updated
+// and saved only in part, one of which nothing was saved as failed, each with what was not saved. The result counts the
+// refused, failed and partly saved rows, the images not found and the warnings, and lists them by the rows of the call;
+// get_job_status shows a long list shortened, its first 20 with the count.
 public class ProductSaveJob(
     IMcpPendingChangeService pendingChangeService,
     JobUserPrincipals principals,
@@ -103,10 +106,11 @@ public class ProductSaveJob(
 
             var saved = rows.Where(x => !x.IsRefused).ToList();
             await setupService.ApplyAsync(view.Store, saved, view.StoreCatalogs);
+            var parts = setupService.GetParts();
 
             foreach (var row in saved)
             {
-                Count(result, row, changedIds);
+                Count(result, row, parts, changedIds);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -123,11 +127,24 @@ public class ProductSaveJob(
         }
     }
 
-    protected virtual void Count(ProductSaveResult result, ProductSetupRow row, IList<string> changedIds)
+    // parts: the product setup's parts, in their order.
+    protected virtual void Count(ProductSaveResult result, ProductSetupRow row, IList<IProductSetupPart> parts, IList<string> changedIds)
     {
         if (!row.HasChanges)
         {
             result.UnchangedCount++;
+            return;
+        }
+
+        var changedParts = GetChangedParts(row, parts);
+        var notSaved = changedParts.Where(x => row.PartsNotSaved.ContainsIgnoreCase(x.Name)).ToList();
+        var saved = changedParts.Except(notSaved).ToList();
+
+        // A part after Catalog's failed, and nothing of the row was saved, such as a row that changes only its price.
+        if (saved.Count == 0 && notSaved.Count > 0)
+        {
+            result.Failed.Add(CreateNote(row.Number, row.Sku, GetNotSavedText(saved, notSaved)));
+            result.FailedCount++;
             return;
         }
 
@@ -142,16 +159,50 @@ public class ProductSaveJob(
 
         changedIds.Add(row.Product.Id);
 
+        if (notSaved.Count > 0)
+        {
+            result.PartlySaved.Add(CreateNote(row.Number, row.Sku, GetNotSavedText(saved, notSaved)));
+            result.PartlySavedCount++;
+        }
+
         if (row.GetSection(CatalogProductSetupPart.PartName) is CatalogProductSection { Images: not null })
         {
             result.ImagesLinkedCount += row.Product.Images?.Count ?? 0;
         }
 
-        foreach (var warning in row.Warnings)
+        foreach (var image in row.MissingImages)
         {
-            result.ImagesMissing.Add(CreateNote(row.Number, row.Sku, warning));
+            result.ImagesMissing.Add(CreateNote(row.Number, row.Sku,
+                $"Image '{image}' was not uploaded for SKU '{row.Sku}': upload it with upload_product_image, then save the row again."));
             result.ImagesMissingCount++;
         }
+
+        foreach (var warning in row.Warnings)
+        {
+            result.Warnings.Add(CreateNote(row.Number, row.Sku, warning));
+            result.WarningsCount++;
+        }
+    }
+
+    // The parts that change the row, in their order, as ProductSetupService applies them: Catalog's for a new product or
+    // one its plan changes, each other part whose plan changes it.
+    protected virtual IList<IProductSetupPart> GetChangedParts(ProductSetupRow row, IList<IProductSetupPart> parts)
+    {
+        return parts
+            .Where(x => row.Plans.TryGetValue(x.Name, out var plan) &&
+                (plan.Changes.Count > 0 || (row.IsNewProduct && x.Name.EqualsIgnoreCase(CatalogProductSetupPart.PartName))))
+            .ToList();
+    }
+
+    // "Its product is saved, but its price could not be saved; send the same rows again to finish.", or without the first
+    // words when nothing of the row was saved.
+    protected virtual string GetNotSavedText(IList<IProductSetupPart> saved, IList<IProductSetupPart> notSaved)
+    {
+        var text = $"{JoinTitles(notSaved)} could not be saved; send the same rows again to finish.";
+
+        return saved.Count == 0
+            ? $"Its {text}"
+            : $"Its {JoinTitles(saved)} {(saved.Count == 1 ? "is" : "are")} saved, but its {text}";
     }
 
     // The rows of the approved change, or the rows the payload carries when the tool ran without a change.
@@ -216,9 +267,22 @@ public class ProductSaveJob(
 
     protected static string GetProgressMessage(ProductSaveResult result, int processed)
     {
-        return string.Create(CultureInfo.InvariantCulture,
+        var message = string.Create(CultureInfo.InvariantCulture,
             $"{processed:N0} of {result.RowCount:N0} rows: {result.CreatedCount:N0} created, {result.UpdatedCount:N0} updated, " +
             $"{result.UnchangedCount:N0} unchanged, {result.RefusedCount:N0} refused, {result.FailedCount:N0} failed.");
+
+        return result.PartlySavedCount == 0
+            ? message
+            : message + string.Create(CultureInfo.InvariantCulture,
+                $" Saved only in part: {result.PartlySavedCount:N0} of the created and updated rows; the result names what each one misses.");
+    }
+
+    // "price", "price and stock", "product, price and stock".
+    protected static string JoinTitles(IList<IProductSetupPart> parts)
+    {
+        var titles = parts.Select(x => x.Title.ToLowerInvariant()).ToList();
+
+        return titles.Count == 1 ? titles[0] : $"{string.Join(", ", titles.Take(titles.Count - 1))} and {titles[^1]}";
     }
 
     protected static async Task SetResultAsync(IJobExecutionContext context, ProductSaveResult result, CancellationToken cancellationToken)

@@ -190,7 +190,8 @@ public class ProductSaveTools(
         AddPartWarnings(preview, saved);
         preview.SoldBy = await GetSoldByAsync(user, view, saved);
         preview.Storefront = await indexingTexts.GetIndexingSentenceAsync();
-        preview.NextStep = "After approval a background job saves the rows in batches; get_job_status follows it, and its result names every refused row and every image not found.";
+        preview.NextStep = "After approval a background job saves the rows in batches; get_job_status follows it. Its result counts and lists the refused " +
+            "and failed rows and the images not found; get_job_status shows a long list shortened, its first 20 with the count.";
 
         return preview;
     }
@@ -212,8 +213,11 @@ public class ProductSaveTools(
         }
 
         var shown = McpShortening.ShortenList(refused);
-        preview.Warnings.Add($"{CountRows(refused.Count)} refused: approval saves the others." +
-            (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
+        var named = shown.Count < refused.Count
+            ? $" The first {shown.Count} are named; the job's result counts and lists them all, and get_job_status shows a long list shortened, " +
+                "its first 20 with the count."
+            : string.Empty;
+        preview.Warnings.Add($"{CountRows(refused.Count)} refused: approval saves the others.{named}");
         preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
     }
 

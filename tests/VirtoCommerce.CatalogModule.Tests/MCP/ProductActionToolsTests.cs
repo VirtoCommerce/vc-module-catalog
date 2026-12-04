@@ -164,8 +164,8 @@ public class ProductActionToolsTests
         Assert.False(json.TryGetProperty("products", out _));
         Assert.Equal("The products are sold by Store V, Store X.", GetText(json, "sold_by"));
         Assert.True(json.GetProperty("dry_run").GetBoolean());
-        Assert.Equal("After approval a background job works through the products in batches; get_job_status follows it, and its result names every " +
-            "refused product.", GetText(json, "next_step"));
+        Assert.Equal("After approval a background job works through the products in batches; get_job_status follows it. Its result counts and lists " +
+            "the refused and failed products; get_job_status shows a long list shortened, its first 20 with the count.", GetText(json, "next_step"));
         Assert.Empty(data.Writes);
         Assert.Empty(data.Jobs.Jobs);
         Assert.True(data.GetProduct(LaserPrinter).IsActive);
@@ -559,10 +559,11 @@ public class ProductActionToolsTests
     }
 
     // Up to 30 refused products are named in the warnings, each with its reasons; of more, the first 20, and the job's
-    // result names every one. The answer of a call that changes nothing names them the same way.
+    // result counts and lists them all. The answer of a call that changes nothing names them the same way.
     [Theory]
     [InlineData(30, 30, "30 products refused: approval changes the others.")]
-    [InlineData(31, 20, "31 products refused: approval changes the others. The first 20 are named; the job's result names every one.")]
+    [InlineData(31, 20, "31 products refused: approval changes the others. The first 20 are named; the job's result counts and lists them all, " +
+        "and get_job_status shows a long list shortened, its first 20 with the count.")]
     public async Task Tools_RefusedProducts_AreNamedUpTo30(int count, int named, string header)
     {
         // Arrange

@@ -497,7 +497,7 @@ public partial class CatalogProductSetupPart
     // The images the row names, in its order, as the plan compared them: an image the product links already under the name
     // stays as it is, wherever its file is, such as one linked in the back office or uploaded through another store; a name
     // the product does not link yet takes the file uploaded for the SKU. A file that was not uploaded is left out, and the
-    // row says so.
+    // row names it among its missing images.
     protected virtual async Task LinkImagesAsync(ProductSetupContext context, ProductSetupRow row, IList<string> names)
     {
         var current = (row.Product.Images ?? []).ToList();
@@ -520,14 +520,14 @@ public partial class CatalogProductSetupPart
         row.Product.Images = images;
     }
 
-    // The image of the file uploaded for the SKU under the name, or null when it was not uploaded, which the row says. An
-    // image the product links from that file already is kept, with its id and its texts.
+    // The image of the file uploaded for the SKU under the name, or null when it was not uploaded, which the row records
+    // apart from its other warnings. An image the product links from that file already is kept, with its id and its texts.
     protected virtual async Task<Image> GetUploadedImageAsync(ProductSetupContext context, ProductSetupRow row, string name, IList<Image> current)
     {
         var path = imagePaths.GetAssetPath(context.Store.Id, row.Sku, name);
         if (await blobStorageProvider.GetBlobInfoAsync(path) == null)
         {
-            row.Warnings.Add($"Image '{name}' was not uploaded for SKU '{row.Sku}': upload it with upload_product_image, then save the row again.");
+            row.MissingImages.Add(name);
             return null;
         }
 

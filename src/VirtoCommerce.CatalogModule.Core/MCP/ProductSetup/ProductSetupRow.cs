@@ -40,8 +40,15 @@ public class ProductSetupRow
     // Each part's plan of the row, by part name.
     public IDictionary<string, McpSetupPartPlan> Plans { get; set; } = new Dictionary<string, McpSetupPartPlan>(StringComparer.OrdinalIgnoreCase);
 
-    // What applying the row found, such as an image the row names that was not uploaded.
+    // What applying the row found worth a warning, other than the images it did not find (MissingImages).
     public IList<string> Warnings { get; set; } = [];
+
+    // The images the row names, by name, whose files were not uploaded for its SKU: applying the row left them out.
+    public IList<string> MissingImages { get; set; } = [];
+
+    // The names of the parts whose changes of the row were not saved, in the parts' order: a part after Catalog's that
+    // failed, and the parts after it, which were not applied. What the parts before them saved of the row stays saved.
+    public IList<string> PartsNotSaved { get; set; } = [];
 
     public bool IsRefused => Errors.Count > 0 || Plans.Values.Any(x => x.Errors.Count > 0);
 

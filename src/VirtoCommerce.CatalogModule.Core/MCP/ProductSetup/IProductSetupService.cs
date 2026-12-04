@@ -37,6 +37,8 @@ public interface IProductSetupService
     Task PlanAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs = null);
 
     // Applies the planned rows that have no errors, part by part: Catalog's part saves the products, then each other part
-    // applies its sections. A part that fails leaves the parts before it applied, and throws.
+    // applies its sections. Catalog's part failing throws, as the parts after it work on the products it saves. A part
+    // after it that fails leaves the products saved and the parts after it not applied, as Store's setup does with its
+    // parts: the failure is logged, and the rows of those parts name them in PartsNotSaved.
     Task ApplyAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs = null);
 }

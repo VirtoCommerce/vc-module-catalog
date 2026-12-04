@@ -246,13 +246,14 @@ public class ProductActionTools(
         var catalogIds = changed.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
         preview.SoldBy = await reach.DescribeProductStoresAsync(user, catalogIds, view);
         preview.Storefront = await indexingTexts.GetIndexingSentenceAsync();
-        preview.NextStep = "After approval a background job works through the products in batches; get_job_status follows it, and its result names every refused product.";
+        preview.NextStep = "After approval a background job works through the products in batches; get_job_status follows it. Its result counts and lists " +
+            "the refused and failed products; get_job_status shows a long list shortened, its first 20 with the count.";
 
         return preview;
     }
 
-    // The refused products, each with its reasons: the first ones named when there are many, as the job's result names every
-    // one.
+    // The refused products, each with its reasons: the first ones named when there are many, as the job's result counts and
+    // lists them all.
     protected virtual void AddRefusedWarnings(ProductActionPreview preview, IList<ProductSetupRow> refused, bool isDelete)
     {
         if (refused.Count == 0)
@@ -261,8 +262,11 @@ public class ProductActionTools(
         }
 
         var shown = McpShortening.ShortenList(refused);
-        preview.Warnings.Add($"{ProductRowTexts.CountProducts(refused.Count)} refused: approval {(isDelete ? "deletes" : "changes")} the others." +
-            (shown.Count < refused.Count ? $" The first {shown.Count} are named; the job's result names every one." : string.Empty));
+        var named = shown.Count < refused.Count
+            ? $" The first {shown.Count} are named; the job's result counts and lists them all, and get_job_status shows a long list shortened, " +
+                "its first 20 with the count."
+            : string.Empty;
+        preview.Warnings.Add($"{ProductRowTexts.CountProducts(refused.Count)} refused: approval {(isDelete ? "deletes" : "changes")} the others.{named}");
         preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
     }
 

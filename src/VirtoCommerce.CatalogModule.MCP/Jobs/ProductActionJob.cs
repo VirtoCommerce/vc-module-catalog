@@ -24,8 +24,8 @@ namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 // batch is read again and planned on the data of that moment, then saved or deleted. A deletion takes the named
 // variations first, so a variation named with its product is counted once, and it names every variation it deletes, so
 // their prices, stock and search index documents go too. A batch that fails counts its products as failed and the next
-// one goes on: the same call sent again finishes the job. The result names every refused and failed product by its place
-// in the call.
+// one goes on: the same call sent again finishes the job. The result counts the refused and failed products and lists
+// them by their places in the call; get_job_status shows a long list shortened, its first 20 with the count.
 public class ProductActionJob(
     IMcpPendingChangeService pendingChangeService,
     JobUserPrincipals principals,

@@ -139,11 +139,14 @@ public class ProductSetupService(
     }
 
     // Catalog's part saves the new and changed products first, so the parts after it work on saved products; each other
-    // part applies only the rows its plan changes.
+    // part applies only the rows its plan changes. Catalog's part failing fails the call. A part after it that fails leaves
+    // the products saved and the parts after it not applied, as Store's setup does with its parts; the rows say which of
+    // their parts were not saved.
     public virtual async Task ApplyAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs = null)
     {
         var context = await CreateContextAsync(store, rows, storeCatalogs);
         var applied = rows.Where(x => !x.IsRefused).ToList();
+        var failed = false;
 
         foreach (var part in GetParts().OfType<IProductSetupSection>())
         {
@@ -152,10 +155,51 @@ public class ProductSetupService(
                 .Where(x => (isCatalogPart && x.IsNewProduct) || (x.Plans.TryGetValue(part.Name, out var plan) && plan.Changes.Count > 0))
                 .ToList();
 
-            if (partRows.Count > 0)
+            if (partRows.Count == 0)
+            {
+                continue;
+            }
+
+            if (isCatalogPart)
             {
                 await part.ApplyAsync(context, partRows);
             }
+            else if (failed)
+            {
+                AddPartNotSaved(part, partRows);
+            }
+            else
+            {
+                failed = !await ApplyPartAsync(context, part, partRows);
+            }
+        }
+    }
+
+    // Applies a part after Catalog's and says whether it was saved. A part that fails is logged, and its rows name it: their
+    // products are saved already.
+    protected virtual async Task<bool> ApplyPartAsync(ProductSetupContext context, IProductSetupSection part, IList<ProductSetupRow> rows)
+    {
+        try
+        {
+            await part.ApplyAsync(context, rows);
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // The answer never carries an exception's text: it may hold a third party's trace or a secret.
+            logger.LogError(ex, "The product setup part {Part} could not be applied to products of the store {StoreId}", part.Name, context.Store.Id);
+            AddPartNotSaved(part, rows);
+
+            return false;
+        }
+    }
+
+    protected virtual void AddPartNotSaved(IProductSetupPart part, IList<ProductSetupRow> rows)
+    {
+        foreach (var row in rows)
+        {
+            row.PartsNotSaved.Add(part.Name);
         }
     }
 

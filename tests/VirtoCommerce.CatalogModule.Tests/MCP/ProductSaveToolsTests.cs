@@ -142,8 +142,8 @@ public class ProductSaveToolsTests
         Assert.Equal(["category: -> Printers > Laser", "name: -> Inkjet 5"], GetChanges(changed[0]));
         Assert.Equal(["name: Laser printer -> Laser printer II"], GetChanges(changed[1]));
         Assert.True(json.GetProperty("dry_run").GetBoolean());
-        Assert.Equal("After approval a background job saves the rows in batches; get_job_status follows it, and its result names every refused row and " +
-            "every image not found.", GetText(json, "next_step"));
+        Assert.Equal("After approval a background job saves the rows in batches; get_job_status follows it. Its result counts and lists the refused " +
+            "and failed rows and the images not found; get_job_status shows a long list shortened, its first 20 with the count.", GetText(json, "next_step"));
         Assert.Empty(data.Writes);
         Assert.Empty(data.Jobs.Jobs);
     }
@@ -470,6 +470,66 @@ public class ProductSaveToolsTests
         // Assert
         Assert.Equal((1, 1), (Count(context.Result, "refused_count"), Count(context.Result, "failed_count")));
         Assert.Equal("N-1", GetText(Assert.Single(context.Result.GetProperty("failed").EnumerateArray()), "sku"));
+    }
+
+    // A part after Catalog's that fails, such as the price, leaves the products Catalog saved: their rows count as created or
+    // updated, saved only in part, each naming what was not saved; the parts after it are not applied. A row of which
+    // nothing was saved, as it changes only its price, is failed.
+    [Fact]
+    public async Task Job_APartAfterCatalogsThatFails_CountsTheSavedProducts_AndNamesWhatWasNotSaved()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        var price = new SectionPart("price", fails: true);
+        var stock = new SectionPart("stock");
+        object[] rows =
+        [
+            new { sku = "NEW-1", name = "Inkjet 5", category = "Printers", price = new { list = 10m }, stock = new { list = 5m } },
+            new { sku = "X-100", name = "Laser printer II", stock = new { list = 5m } },
+            new { sku = "X-200", price = new { list = 20m } },
+        ];
+        var context = new TestJobContext();
+
+        // Act
+        await CreateJob<ProductSaveJob>(data, x => AddParts(x, price, stock)).Execute(Payload(rows), context, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Contains(data.Products, x => x.Code == "NEW-1");
+        Assert.Equal("Laser printer II", data.GetProduct(LaserPrinter).Name);
+        Assert.Empty(stock.Applied);
+        var result = context.Result;
+        Assert.Equal((1, 1, 0, 1, 2), (Count(result, "created_count"), Count(result, "updated_count"), Count(result, "refused_count"),
+            Count(result, "failed_count"), Count(result, "partly_saved_count")));
+        Assert.Equal(
+        [
+            "1 NEW-1: Its product is saved, but its price and stock could not be saved; send the same rows again to finish.",
+            "2 X-100: Its product is saved, but its stock could not be saved; send the same rows again to finish.",
+        ], GetNotes(result, "partly_saved"));
+        Assert.Equal(["3 X-200: Its price could not be saved; send the same rows again to finish."], GetNotes(result, "failed"));
+        Assert.Equal("3 of 3 rows: 1 created, 1 updated, 0 unchanged, 0 refused, 1 failed. Saved only in part: 2 of the created and updated rows; " +
+            "the result names what each one misses.", Assert.Single(context.Reports).Message);
+    }
+
+    // images_missing lists only the images not found; any other warning about a row goes into warnings.
+    [Fact]
+    public async Task Job_ImagesNotFound_AreListedApartFromTheOtherWarnings()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        data.Assets.Files[$"catalog/uploads/{StoreX}/NEW-1/front.jpg"] = [1, 2, 3];
+        var stock = new SectionPart("stock", warning: "Its stock is kept in one center only");
+        object[] rows = [new { sku = "NEW-1", name = "Inkjet 5", category = "Printers", images = new[] { "front.jpg", "back.jpg" }, stock = new { list = 5m } }];
+        var context = new TestJobContext();
+
+        // Act
+        await CreateJob<ProductSaveJob>(data, x => AddParts(x, stock)).Execute(Payload(rows), context, TestContext.Current.CancellationToken);
+
+        // Assert
+        var result = context.Result;
+        Assert.Equal((1, 1, 1), (Count(result, "images_linked_count"), Count(result, "images_missing_count"), Count(result, "warnings_count")));
+        Assert.Equal(["1 NEW-1: Image 'back.jpg' was not uploaded for SKU 'NEW-1': upload it with upload_product_image, then save the row again."],
+            GetNotes(result, "images_missing"));
+        Assert.Equal(["1 NEW-1: Its stock is kept in one center only (NEW-1)"], GetNotes(result, "warnings"));
     }
 
     // A variation is saved after its parent, also when its row comes first; a variation of a refused parent is refused.
@@ -913,11 +973,12 @@ public class ProductSaveToolsTests
         Assert.Equal("Creates 3 products. By category: Printers 2, Printers > Laser 1.", GetText(result.EnsureSucceeded().Json, "summary"));
     }
 
-    // Up to 30 refused rows are named in the warnings; of more, the first 20, and the job's result names every one. The
-    // answer of a call that changes nothing names them the same way.
+    // Up to 30 refused rows are named in the warnings; of more, the first 20, and the job's result counts and lists them all.
+    // The answer of a call that changes nothing names them the same way.
     [Theory]
     [InlineData(30, 30, "30 rows refused: approval saves the others.")]
-    [InlineData(31, 20, "31 rows refused: approval saves the others. The first 20 are named; the job's result names every one.")]
+    [InlineData(31, 20, "31 rows refused: approval saves the others. The first 20 are named; the job's result counts and lists them all, and " +
+        "get_job_status shows a long list shortened, its first 20 with the count.")]
     public async Task SaveProducts_RefusedRows_AreNamedUpTo30(int count, int named, string header)
     {
         // Arrange
@@ -1281,12 +1342,70 @@ public class ProductSaveToolsTests
         return element.GetProperty(name).GetInt32();
     }
 
+    // The notes of a list of a job's result: "3 X-200: <reason>".
+    private static List<string> GetNotes(JsonElement result, string name)
+    {
+        return result.GetProperty(name).EnumerateArray().Select(x => $"{x.GetProperty("row").GetInt32()} {GetText(x, "sku")}: {GetText(x, "reason")}").ToList();
+    }
+
+    private static void AddParts(IServiceCollection services, params IProductSetupPart[] parts)
+    {
+        foreach (var part in parts)
+        {
+            services.AddSingleton(part);
+        }
+    }
+
     // A solution's product validator, which asks for a vendor.
     private sealed class VendorRequiredValidator : AbstractValidator<CatalogProduct>
     {
         public VendorRequiredValidator()
         {
             RuleFor(x => x.Vendor).NotEmpty().WithMessage("A product needs a vendor.");
+        }
+    }
+
+    // Another module's part, as Pricing's or Inventory's: it plans a change of each row that has its section; applying
+    // records the rows, warns about each one when given a warning, or fails.
+    private sealed class SectionPart(string name, bool fails = false, string warning = null) : IProductSetupSection
+    {
+        public List<string> Applied { get; } = [];
+
+        public string Name => name;
+
+        public string Title => $"{char.ToUpperInvariant(name[0])}{name[1..]}";
+
+        public McpSetupPermissions Permissions { get; } = new();
+
+        public Type SectionType => typeof(TestPriceSection);
+
+        public Task<IList<McpSetupPartPlan>> PlanAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
+        {
+            IList<McpSetupPartPlan> plans = rows
+                .Select(x => x.GetSection(Name) is TestPriceSection section ? new McpSetupPartPlan().AddChange($"{Name}.list", null, section.List) : new McpSetupPartPlan())
+                .ToList();
+
+            return Task.FromResult(plans);
+        }
+
+        public Task ApplyAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
+        {
+            if (fails)
+            {
+                throw new InvalidOperationException($"The {name} service is not reachable.");
+            }
+
+            foreach (var row in rows)
+            {
+                Applied.Add(row.Sku);
+
+                if (warning != null)
+                {
+                    row.Warnings.Add($"{warning} ({row.Sku})");
+                }
+            }
+
+            return Task.CompletedTask;
         }
     }
 
