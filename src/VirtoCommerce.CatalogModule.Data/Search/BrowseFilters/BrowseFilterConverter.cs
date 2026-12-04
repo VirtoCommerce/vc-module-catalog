@@ -121,6 +121,12 @@ public class BrowseFilterConverter
 
     protected virtual IBrowseFilter ToFilter(AggregationProperty property, int order)
     {
+        // A range filter without ranges keeps no values (null), as the browse-filters API has always saved it.
+        var ranges = property.Type is RangeType or PriceRangeType
+            ? GetRangeFilterValues(property.Values, property.Type == PriceRangeType)
+            : [];
+        var rangeValues = ranges.Length > 0 ? ranges : null;
+
         return property.Type switch
         {
             AttributeType => new AttributeFilter
@@ -141,14 +147,13 @@ public class BrowseFilterConverter
                 MeasureId = property.MeasureId,
                 UnitOfMeasureId = property.UnitOfMeasureId,
                 IndexFieldName = property.IndexFieldName,
-                // A range without bounds keeps no values, as the browse-filters API has always saved it.
-                Values = property.Values.IsNullOrEmpty() ? null : GetRangeFilterValues(property.Values),
+                Values = rangeValues,
             },
             PriceRangeType => new PriceRangeFilter
             {
                 Order = order,
                 Currency = property.Currency,
-                Values = property.Values.IsNullOrEmpty() ? null : GetRangeFilterValues(property.Values, isPriceRange: true),
+                Values = rangeValues,
             },
             _ => null,
         };
@@ -197,7 +202,7 @@ public class BrowseFilterConverter
             previousBound = bound;
         }
 
-        return result.Count > 0 ? result.ToArray() : null;
+        return result.ToArray();
     }
 
     protected virtual string GetRangeId(bool isFirstRange, string bound, string previousBound)
