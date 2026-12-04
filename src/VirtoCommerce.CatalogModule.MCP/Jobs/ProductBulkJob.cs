@@ -14,14 +14,9 @@ using VirtoCommerce.Platform.Core.Jobs;
 
 namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 
-// What the jobs of the bulk product tools, save_products and the product actions, share around their own batches: the
-// list the approved change names, the users the job runs as with the store as each sees it, and the result recorded
-// before each progress report.
 public abstract class ProductBulkJob(IMcpPendingChangeService pendingChangeService, IMcpUserPrincipalFactory principals, CatalogAccess access)
 {
-    // The user the change runs as, the approver, and the requester of a change another user approved (null otherwise), each
-    // with the store as they see it. The store's catalogs are worked out once for the run: the requester's view and every
-    // batch take the user's.
+    // Requester: null unless another user approved the change. The store's catalogs are worked out once for the run.
     protected virtual async Task<(ClaimsPrincipal User, CatalogStoreView View, ClaimsPrincipal Requester, CatalogStoreView RequesterView)> SignInAsync(
         ProductJobPayload payload)
     {
@@ -34,8 +29,7 @@ public abstract class ProductBulkJob(IMcpPendingChangeService pendingChangeServi
         return (user, view, requester, requesterView);
     }
 
-    // A list argument of the approved change, each item copied. what: whose list it is, as the failure names it, such as
-    // "rows the job saves".
+    // Each item cloned: the document is disposed on return.
     protected virtual async Task<IList<JsonElement>> GetChangeListAsync(string pendingChangeId, string name, string what)
     {
         var change = await pendingChangeService.GetByIdAsync(pendingChangeId)

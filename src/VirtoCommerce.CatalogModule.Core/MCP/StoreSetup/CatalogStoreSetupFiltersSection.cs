@@ -3,9 +3,7 @@ using System.ComponentModel;
 
 namespace VirtoCommerce.CatalogModule.Core.MCP.StoreSetup;
 
-// Catalog's filtering section of a store's setup, as an agent fills it:
-// "filtering": { "filters": [ { "property": "Brand" } ] }. The descriptions become the JSON schema that
-// get_store_setup_options shows.
+// The filtering section of a store's setup; its descriptions become the JSON schema get_store_setup_options shows.
 public class CatalogStoreSetupFiltersSection
 {
     [Description("The storefront's filters, the sidebar of its category and search pages: the complete list, in the " +

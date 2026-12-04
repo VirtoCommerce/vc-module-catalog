@@ -17,10 +17,7 @@ using VirtoCommerce.SearchModule.Core.Services;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// What a removal deletes, counted before it runs: a category's subtree, products, properties and links by indexed keys in
-// the database, the products a dictionary value is set on by the value's id, and the products that show a value of a
-// property in the search index, which counts by the property's name at any catalog size. No count reads a catalog's
-// products in full.
+// Counted by indexed keys and in the search index, so no count reads a catalog's products in full.
 public class CatalogRemovalCounter(
     Func<ICatalogRepository> repositoryFactory,
     ISearchProvider searchProvider,
@@ -30,13 +27,11 @@ public class CatalogRemovalCounter(
 {
     public const string CatalogField = StorefrontProductIndex.CatalogField;
 
-    // The split point of the "any value" filters: two half-open ranges around one value cover every value, and every
-    // search provider answers ranges the same way.
+    // Two half-open ranges around one value cover every value, and every search provider answers ranges the same way.
     public const string NumberPivot = "0";
     public const string DatePivot = "2000-01-01T00:00:00Z";
 
-    // The search providers whose wildcard filter matches any text value, by their configured and their class names. The
-    // others drop it, or refuse it, so a text property is not counted there.
+    // Providers whose wildcard matches any text value; the others drop or refuse it, so a text is not counted there.
     private static readonly string[] _wildcardProviders =
     [
         "Lucene", "LuceneSearchProvider",
@@ -68,9 +63,8 @@ public class CatalogRemovalCounter(
             .Where(x => ids.Contains(x.CategoryId))
             .Select(x => x.Name)
             .ToListAsync();
-        // The catalog a link goes into, as the storefront follows it (ProductSetupService.IntoCatalog, the platform's
-        // outlines): its target category's catalog, whatever target catalog the link names (the API saves any), and the
-        // target catalog for a link into a catalog's root.
+        // As the storefront follows a link (ProductSetupService.IntoCatalog): its target category's catalog,
+        // whatever target catalog it names (the API saves any).
         loss.LinksOut = await CountByAsync(repository.CategoryLinks
             .Where(x => ids.Contains(x.SourceCategoryId))
             .Select(x => x.TargetCategoryId == null ? x.TargetCatalogId : x.TargetCategory.CatalogId));
@@ -84,7 +78,6 @@ public class CatalogRemovalCounter(
         return loss;
     }
 
-    // How many products and variations each dictionary value is set on, by the value's id.
     public virtual async Task<IDictionary<string, int>> CountValueUsageAsync(IList<string> dictionaryItemIds)
     {
         if (dictionaryItemIds.IsNullOrEmpty())
@@ -103,10 +96,8 @@ public class CatalogRemovalCounter(
         return counts.ToDictionary(x => x.Key, x => x.Count, StringComparer.OrdinalIgnoreCase);
     }
 
-    // How many products and variations of the catalog show a value of the property in the search index, which keeps a
-    // property's values under its name in lower case. Null when it cannot be counted exactly here: the search provider
-    // cannot ask for "any value" of this type, or products of other catalogs are linked into the catalog, which the index
-    // lists under it too. A boolean counts the products that show true: the index keeps false and no value alike.
+    // Null when it cannot be exact: the provider cannot ask for "any value" of the type, or products of other catalogs
+    // are linked in. A boolean counts true: the index keeps false and no value alike.
     public virtual async Task<long?> CountIndexedValuesAsync(string catalogId, Property property)
     {
         var filter = GetHasValueFilter(property);
@@ -129,9 +120,7 @@ public class CatalogRemovalCounter(
         }
     }
 
-    // "Has any value" for the property's type, as the search providers answer it, or null for a type the active provider
-    // cannot count: numbers and dates by two ranges around one value, a boolean by true, a text by a wildcard on the
-    // providers that keep texts as terms.
+    // Null for a type the active provider cannot count.
     protected virtual IFilter GetHasValueFilter(Property property)
     {
         var field = property.Name.ToLowerInvariant();
@@ -152,10 +141,7 @@ public class CatalogRemovalCounter(
         return searchProvider.GetProviderName(KnownDocumentTypes.Product, searchOptions.Value?.Provider);
     }
 
-    // Products of other catalogs linked into the catalog, or its categories linked from other catalogs: the index lists
-    // their products under this catalog too. A link goes into the catalog as the storefront follows it
-    // (ProductSetupService.IntoCatalog): into one of its categories, whatever target catalog the link names, or into its
-    // root by the target catalog.
+    // The index lists linked products under this catalog too; links are followed as the storefront does (IntoCatalog).
     protected virtual async Task<bool> HasLinksFromOtherCatalogsAsync(string catalogId)
     {
         using var repository = repositoryFactory();
@@ -181,8 +167,7 @@ public class CatalogRemovalCounter(
         return new RangeFilter { FieldName = field, Values = [atOrAbove, below] };
     }
 
-    // Counts by key; a row without a key is not counted: a link into a catalog's root saved through the API may have no
-    // target catalog id.
+    // A row without a key is skipped: a link into a catalog's root saved through the API may lack its target catalog.
     protected virtual async Task<IDictionary<string, int>> CountByAsync(IQueryable<string> keys)
     {
         var counts = await keys

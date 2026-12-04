@@ -17,12 +17,8 @@ using VirtoCommerce.Platform.Core.Security;
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// What the bulk product tools, save_products and the product actions, share around their own plans and previews: the
-// store as the user sees it, the count of the call's list, the requester of a change another user approved, the refusal
-// of a call that changes nothing, and the job an approved run queues with the change, the store and the users.
 public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher jobDispatcher, IMcpUserPrincipalFactory principals)
 {
-    // The user of the call and the store as the user sees it.
     protected virtual async Task<(ClaimsPrincipal User, CatalogStoreView View)> GetViewAsync(RequestContext<CallToolRequestParams> context, string storeId)
     {
         var user = context.User;
@@ -30,8 +26,7 @@ public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher j
         return (user, await access.GetStoreViewAsync(user, storeId));
     }
 
-    // The requester of a change another user approved, with the store as the requester sees it, so the call does only what
-    // both may do; null otherwise. The requester's view takes the store's catalogs the user's view worked out.
+    // Null unless another user approved the change; the requester's view reuses the store catalogs of the user's view.
     protected virtual async Task<(string RequesterId, ClaimsPrincipal Requester, CatalogStoreView View)> GetRequesterAsync(
         RequestContext<CallToolRequestParams> context, CatalogStoreView view)
     {
@@ -42,8 +37,7 @@ public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher j
         return (requesterId, requester, requesterView);
     }
 
-    // expected_count against the list of the call, and the most a call takes. items: what the list holds, such as "rows";
-    // holds and given: how the call gives them, such as "holds" and "sent".
+    // items, holds, given: the words of the refusal, such as "rows", "holds" and "sent".
     protected virtual void CheckCount(int? expectedCount, int count, int maxCount, string items, string holds, string given)
     {
         if (expectedCount == null)
@@ -64,7 +58,6 @@ public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher j
         }
     }
 
-    // A call that changes nothing is refused, with the refused rows and their reasons.
     protected virtual void EnsureChanges(IList<ProductSetupRow> rows)
     {
         if (!rows.Any(x => !x.IsRefused && x.HasChanges))
@@ -75,7 +68,6 @@ public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher j
 
     protected abstract string GetNothingToChangeMessage(IList<ProductSetupRow> rows);
 
-    // The payload of an approved run's job: the approved change, the store, the user it runs as and the requester.
     protected virtual TPayload CreatePayload<TPayload>(RequestContext<CallToolRequestParams> context, CatalogStoreView view, string requesterId)
         where TPayload : ProductJobPayload
     {
@@ -88,7 +80,6 @@ public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher j
         return payload;
     }
 
-    // Queues the approved run's job, which get_job_status follows; the run answers with the job's handle alone.
     protected virtual Task<McpJobHandle> EnqueueAsync<TJob>(RequestContext<CallToolRequestParams> context, ProductJobPayload payload, string title,
         int totalCount)
         where TJob : class

@@ -92,9 +92,8 @@ namespace VirtoCommerce.CatalogModule.Web
         // optional modules
         private const string BulkActionsModuleId = "VirtoCommerce.BulkActionsModule";
         private const string GenericExportModuleId = "VirtoCommerce.Export";
-        // When the MCP module is installed, it initializes before this module. Its contracts (VirtoCommerce.MCP.Core and the
-        // MCP SDK) come with the Store module's package; this module is built against a newer VirtoCommerce.MCP.Core than
-        // that package carries, which an installation without the MCP module must get too (open before release).
+        // The MCP module initializes first. Its contracts come with the Store module's package, but this module needs a
+        // newer VirtoCommerce.MCP.Core, which an installation without MCP must get too (open before release).
         private const string McpModuleId = "VirtoCommerce.MCP";
 
         public void Initialize(IServiceCollection serviceCollection)
@@ -151,7 +150,7 @@ namespace VirtoCommerce.CatalogModule.Web
             serviceCollection.AddTransient<IItemService, ItemService>();
             serviceCollection.AddTransient<IProductIndexedSearchService, ProductIndexedSearchService>();
 
-            // A product as a store sells it: Catalog's own part here; other modules add theirs with AddProductSetupPart.
+            // Catalog's own part here; other modules add theirs with AddProductSetupPart.
             serviceCollection.AddTransient<IProductSetupService, ProductSetupService>();
             serviceCollection.AddTransient<IProductSetupFindings, ProductSetupFindings>();
             serviceCollection.AddTransient<ProductIndexingTexts>();
@@ -162,7 +161,6 @@ namespace VirtoCommerce.CatalogModule.Web
 
             if (ModuleService.IsInstalled(McpModuleId))
             {
-                // The catalog manager toolset, in the MCP module's admin scope.
                 serviceCollection.AddCatalogMcpServices();
                 serviceCollection.AddMcpCapabilities<McpAssemblyMarker>();
             }

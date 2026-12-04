@@ -17,24 +17,19 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 
-// The storefront's filters in Catalog's filtering part of a store's setup (CatalogStoreSetupFiltersPart). The section's
-// complete list is checked against the store's catalog and currencies, converted to the saved filters as the back office
-// converts its rows (BrowseFilterConverter), and saved as the back office saves them (IBrowseFilterService), so the
-// storefront shows them at once. The filters the conversion adds per language of the store, for a property in several
-// languages, are left out of what an agent sees, and made again when the list is saved.
+// Converted and saved as the back office does (BrowseFilterConverter, IBrowseFilterService). The filters the conversion
+// adds per language are left out of what an agent sees, and made again when the list is saved.
 public class CatalogStoreSetupFilters(
     IPropertyService propertyService,
     IBrowseFilterService browseFilterService,
     IMeasureService measureService,
     ISettingsManager settingsManager)
 {
-    // The row of the filters before and after the change.
     public const string FiltersField = "filters";
 
-    // How many of the catalog's properties a refusal names.
     public const int MaxListedProperties = 50;
 
-    // The store's filters as the section takes them, in their order; null when none were ever saved.
+    // Null when none were ever saved.
     public virtual async Task<IList<CatalogStoreSetupFilter>> GetStateAsync(Store store)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -44,11 +39,8 @@ public class CatalogStoreSetupFilters(
         return filters == null ? null : Describe(filters, await GetPropertiesAsync(store.Catalog));
     }
 
-    // Plans the section's list for the store as the call leaves it and the catalog whose properties the filters name, none
-    // for a catalog the call creates, which has no property yet: the store's languages make the filters per language, and
-    // its currencies the price ranges. Each filter is checked, every refusal is listed, and a list the store has already
-    // plans no change. The plan reads the store's filters, so it needs the back office's permission to read them; the
-    // part names the permission to change them.
+    // catalogId: none for a catalog the call creates, which has no property yet. The plan reads the store's filters,
+    // so it needs the permission to read them; the part names the one to change them.
     public virtual async Task PlanAsync(CatalogStoreSetupFiltersPlan plan, Store store, string catalogId, IList<CatalogStoreSetupFilter> filters)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -104,13 +96,11 @@ public class CatalogStoreSetupFilters(
         await AddUnitWarningsAsync(plan, rows.Select(x => x.Row).ToList());
     }
 
-    // Saves the planned filters as the back office saves them: into the store's settings, through the store service.
     public virtual Task SaveAsync(string storeId, IList<IBrowseFilter> filters)
     {
         return browseFilterService.SaveStoreAggregationsAsync(storeId, filters);
     }
 
-    // A filter as the back office's row, or null with the refusal.
     protected virtual async Task<AggregationProperty> CreateRowAsync(IList<string> errors, Store store, IList<Property> properties,
         IList<IBrowseFilter> current, CatalogStoreSetupFilter filter, string path)
     {
@@ -141,8 +131,6 @@ public class CatalogStoreSetupFilters(
         return null;
     }
 
-    // A value filter on a product or variation property, or on one of the index's own fields, which list every value
-    // unless a size is sent.
     protected virtual async Task<AggregationProperty> CreateValueRowAsync(IList<string> errors, IList<Property> properties,
         IList<IBrowseFilter> current, CatalogStoreSetupFilter filter, string path)
     {
@@ -171,7 +159,6 @@ public class CatalogStoreSetupFilters(
         return row;
     }
 
-    // The fields a value filter takes: property, values and size; no empty value, and no size below 0.
     protected virtual bool CheckValueFilter(IList<string> errors, CatalogStoreSetupFilter filter, string path)
     {
         if (filter.Bounds != null || filter.Currency != null)
@@ -195,15 +182,13 @@ public class CatalogStoreSetupFilters(
         return true;
     }
 
-    // A value filter's values and size. Left out: the default size, which the conversion sets, or every value of an index
-    // field, as the back office offers it.
+    // Size left out: the conversion's default size, or every value of an index field, as the back office offers it.
     protected virtual void SetValues(AggregationProperty row, CatalogStoreSetupFilter filter, bool isIndexField)
     {
         row.Values = filter.Values?.Count > 0 ? filter.Values.Select(x => x.Trim()).ToList() : null;
         row.Size = filter.Size ?? (isIndexField ? 0 : null);
     }
 
-    // A range filter on a number, integer or measure property.
     protected virtual async Task<AggregationProperty> CreateRangeRowAsync(IList<string> errors, IList<Property> properties,
         IList<IBrowseFilter> current, CatalogStoreSetupFilter filter, string path)
     {
@@ -238,7 +223,6 @@ public class CatalogStoreSetupFilters(
         return row;
     }
 
-    // A price range in a currency of the store, spelled as the store spells it.
     protected virtual AggregationProperty CreatePriceRangeRow(IList<string> errors, Store store, CatalogStoreSetupFilter filter, string path)
     {
         if (filter.Property != null || filter.Values != null || filter.Size != null)
@@ -271,10 +255,8 @@ public class CatalogStoreSetupFilters(
         return row;
     }
 
-    // A property of the catalog that applies to products or variations, by its name, whatever its case, or null with the
-    // refusal, which names the catalog's properties a filter can name. Where a property is declared, on the catalog or on
-    // one of its categories, does not matter: its type says what it applies to. A property that applies to categories or
-    // to the catalog has its values on them, and products inherit no values from them, so the product index has none.
+    // Products and variations only, wherever the property is declared: a category or catalog property keeps its values
+    // on them, and products inherit none, so the product index has none.
     protected virtual Property FindProperty(IList<string> errors, IList<Property> properties, string name, string path)
     {
         if (string.IsNullOrEmpty(name))
@@ -312,7 +294,6 @@ public class CatalogStoreSetupFilters(
         return null;
     }
 
-    // Bounds for ranges: at least one, ascending, each once; a price is never below 0.
     protected virtual bool CheckBounds(IList<string> errors, IList<decimal> bounds, string path, bool allowNegative)
     {
         if (bounds == null || bounds.Count == 0)
@@ -337,8 +318,7 @@ public class CatalogStoreSetupFilters(
         return true;
     }
 
-    // The row of the store's filter of the same name and kind, so the settings the section does not carry stay: how a
-    // value filter sorts its values, a measure's unit, the index field. A filter the store does not have gets a new row.
+    // The store's row of that name and kind, so the settings the section does not carry stay, such as the sort order.
     protected virtual AggregationProperty GetCurrentRow(IList<IBrowseFilter> current, string name, string type)
     {
         var converter = GetConverter();
@@ -359,8 +339,7 @@ public class CatalogStoreSetupFilters(
         return row;
     }
 
-    // A measure property's filter counts in the measure's default unit, as the back office sets it, unless the filter has
-    // a unit already. The index holds the default unit's values under the property's name.
+    // In the measure's default unit, as the back office sets it: the index holds the default unit's values.
     protected virtual async Task SetMeasureAsync(AggregationProperty row, Property property)
     {
         if (property.ValueType != PropertyValueType.Measure || string.IsNullOrEmpty(property.MeasureId) || !string.IsNullOrEmpty(row.UnitOfMeasureId))
@@ -389,8 +368,7 @@ public class CatalogStoreSetupFilters(
         }
     }
 
-    // The filters as the section takes them, in their order, without the filters per language. A filter the converter
-    // makes no row of, of a kind it does not know, is left out, as the back office's API leaves it out.
+    // A filter of a kind the converter does not know is left out, as the back office's API leaves it out.
     protected virtual IList<CatalogStoreSetupFilter> Describe(IList<IBrowseFilter> filters, IList<Property> properties)
     {
         var converter = GetConverter();
@@ -403,9 +381,8 @@ public class CatalogStoreSetupFilters(
             .ToList();
     }
 
-    // A filter the conversion adds per language for a property in several languages without a dictionary: named
-    // "{property}_{language}" beside the property's own filter. Any language counts, as the store's languages may have
-    // changed since the filters were saved; a property of that name has a filter of its own.
+    // Named "{property}_{language}" by the conversion; any language counts, as the store's languages may have changed
+    // since the save. A property of that name has a filter of its own.
     protected virtual bool IsLanguageFilter(IBrowseFilter filter, IList<IBrowseFilter> filters, IList<Property> properties)
     {
         if (properties.Any(x => x.Name.EqualsIgnoreCase(filter.Key)))
@@ -445,13 +422,11 @@ public class CatalogStoreSetupFilters(
         return filter;
     }
 
-    // Two lists are the same when every filter is, in the same order.
     protected virtual bool AreSame(IList<CatalogStoreSetupFilter> before, IList<CatalogStoreSetupFilter> after)
     {
         return JsonSerializer.Serialize(before) == JsonSerializer.Serialize(after);
     }
 
-    // The catalog's properties; none without a catalog id.
     protected virtual async Task<IList<Property>> GetPropertiesAsync(string catalogId)
     {
         return string.IsNullOrEmpty(catalogId) ? [] : (await propertyService.GetAllCatalogPropertiesAsync(catalogId))?.ToList() ?? [];
@@ -462,7 +437,7 @@ public class CatalogStoreSetupFilters(
         return AbstractTypeFactory<BrowseFilterConverter>.TryCreateInstance();
     }
 
-    // A bound as the saved filters hold it: invariant, without trailing zeros, so 10.0 is saved as 10.
+    // As the saved filters hold a bound: without trailing zeros, so 10.0 is saved as 10.
     protected virtual string FormatBound(decimal bound)
     {
         return bound.ToString("G29", CultureInfo.InvariantCulture);

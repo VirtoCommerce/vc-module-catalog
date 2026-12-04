@@ -21,9 +21,7 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// A virtual catalog: own categories and links to categories and products of physical catalogs, which it shows without
-// copying them, so a product added later to a linked category shows in it too. It is created only when it is asked for,
-// and creating it changes no store: store setup gives it to a store as a change of its own.
+// Creating a virtual catalog changes no store: store setup gives it to a store as a change of its own.
 public partial class CatalogSetupTools
 {
     // The most links of one call: an approved change runs within one request.
@@ -107,7 +105,7 @@ public partial class CatalogSetupTools
         return await RunAsync(user, ApplyVirtualAction, plan, dryRun);
     }
 
-    // A virtual catalog the user may change: the links API checks no target, the tool checks catalog:update on it.
+    // The links API checks no target, so the tool checks catalog:update on the virtual catalog.
     protected virtual async Task<Catalog> GetVirtualCatalogAsync(ClaimsPrincipal user, string catalogId)
     {
         var catalog = await access.GetReadableCatalogAsync(user, catalogId);
@@ -122,8 +120,7 @@ public partial class CatalogSetupTools
         return catalog;
     }
 
-    // The new catalog: virtual, with its languages, and the SEO record the catalogs API gives a new catalog. Its id is given
-    // now, so its categories can name it; the save keeps it.
+    // Its id is given now, so its categories can name it; the save keeps it.
     protected virtual async Task<Catalog> CreateVirtualCatalogAsync(ClaimsPrincipal user, string name, IList<string> languages,
         IList<VirtualCatalogCategory> tree, IList<CatalogLinkRequest> rootLinks)
     {
@@ -155,8 +152,6 @@ public partial class CatalogSetupTools
         return catalog;
     }
 
-    // The default languages of the catalogs the links bring objects from, in the order of the links. A link that cannot be
-    // read here is refused by the plan, with its reason.
     protected virtual async Task<IList<string>> GetLinkedLanguagesAsync(ClaimsPrincipal user, IEnumerable<CatalogLinkRequest> requests)
     {
         var result = new List<string>();
@@ -184,7 +179,6 @@ public partial class CatalogSetupTools
             : throw new McpException("A virtual catalog needs a language: send languages, or links, whose catalogs' default languages it takes.");
     }
 
-    // The languages as the platform spells them: each one of the platform's languages, once.
     protected virtual async Task<IList<string>> GetPlatformLanguagesAsync(IList<string> languages)
     {
         var setting = await settingsManager.GetObjectSettingAsync(PlatformConstants.Settings.General.Languages.Name);
@@ -207,9 +201,8 @@ public partial class CatalogSetupTools
         return result;
     }
 
-    // A catalog of the same name is no error, as the back office allows it, but the approver sees it: a repeated call makes
-    // another virtual catalog. Only catalogs the user may read are named; the approved run's answer is kept for the
-    // requester, so it names none.
+    // A catalog of the same name is no error, as in the back office, but a repeated call makes another one, so the
+    // approver sees it. Only readable catalogs are named, and none in the approved run, kept for the requester.
     protected virtual async Task AddSameNameWarningAsync(ClaimsPrincipal user, CatalogChangePlan plan)
     {
         if (plan.Draft.IsApprovedRun)
@@ -240,8 +233,6 @@ public partial class CatalogSetupTools
         return ReadEach<CatalogLinkRequest>(links, path, errors);
     }
 
-    // A virtual catalog is built from its own categories and the links into them: a call names one at least, and stays within
-    // the limits of one request.
     protected virtual void CheckVirtualTree(IList<VirtualCatalogCategory> tree, IList<CatalogLinkRequest> rootLinks)
     {
         var categoryCount = 0;

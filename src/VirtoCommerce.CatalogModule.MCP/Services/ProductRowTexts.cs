@@ -3,10 +3,9 @@ using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The words the product tools' previews and refusals give a row and a number of products, alike in every tool.
+// Shared, so every product tool words a row alike.
 internal static class ProductRowTexts
 {
-    // "Row 3 (HP-M404DN): " and the row's reasons.
     public static string GetRefusalText(ProductSetupRow row)
     {
         return $"Row {row.Number}{GetSkuText(row)}: {string.Join(" ", row.GetErrors())}";

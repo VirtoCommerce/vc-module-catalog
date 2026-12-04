@@ -15,14 +15,13 @@ using VirtoCommerce.Platform.Core.Exceptions;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// Product images, uploaded one by one before save_products links them: checked by their content and kept in the asset
-// store under catalog/uploads/{store}/{sku}/{file name} (ProductImagePaths, by which save_products finds them).
+// Checked by their content, and kept where save_products finds them (ProductImagePaths).
 public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, AbstractValidator<CatalogProduct> productValidator, ProductImagePaths paths)
 {
     private const int BytesPerKilobyte = 1024;
     private const int BytesPerMegabyte = BytesPerKilobyte * BytesPerKilobyte;
 
-    // The largest image taken, decoded: 10 MB.
+    // The largest image taken, decoded.
     public const int MaxImageMegabytes = 10;
     public const int MaxImageBytes = MaxImageMegabytes * BytesPerMegabyte;
 
@@ -31,7 +30,6 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
     public const string Gif = "GIF";
     public const string WebP = "WebP";
 
-    // The file name extensions each type may carry.
     private static readonly Dictionary<string, string[]> _extensions = new()
     {
         [Jpeg] = ["jpg", "jpeg"],
@@ -47,7 +45,7 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
     private const int WebPMarkStart = 8;
     private const int WebPHeaderLength = 12;
 
-    // Checks the image and keeps it. A file of the same name is replaced; with the same content it is left as it is.
+    // A file of the same name is replaced; with the same content it is left as it is.
     public virtual async Task<ProductImageUpload> UploadAsync(string storeId, string sku, string fileName, byte[] image)
     {
         await ValidateSkuAsync(sku);
@@ -69,7 +67,7 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
         return upload;
     }
 
-    // The name a file is kept under (ProductImagePaths, which save_products cleans the names of its rows with too).
+    // As save_products cleans the names of its rows (ProductImagePaths).
     public virtual string GetFileName(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName))
@@ -87,7 +85,6 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
         return paths.GetAssetPath(storeId, sku, fileName);
     }
 
-    // JPEG, PNG, GIF or WebP by the file's first bytes; null for any other content.
     public virtual string GetImageType(byte[] bytes)
     {
         var span = bytes.AsSpan();
@@ -115,7 +112,6 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
         return null;
     }
 
-    // 12 bytes, 245.5 KB, 3.2 MB.
     public static string FormatSize(long bytes)
     {
         return bytes switch
@@ -157,7 +153,7 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
         }
     }
 
-    // The image's type by its first bytes, which its name's extension must match. SVG is never taken: it can carry scripts.
+    // By its first bytes, which the name's extension must match; SVG is never taken, as it can carry scripts.
     protected virtual string GetCheckedType(byte[] bytes, string name)
     {
         if (bytes.Length > MaxImageBytes)
@@ -184,7 +180,6 @@ public class ProductImageUploads(IBlobStorageProvider blobStorageProvider, Abstr
         return type;
     }
 
-    // added or replaced; unchanged when a file of the same name has the same content.
     protected virtual async Task<string> SaveAsync(string path, byte[] bytes)
     {
         var existing = await blobStorageProvider.GetBlobInfoAsync(path);

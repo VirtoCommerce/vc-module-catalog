@@ -14,9 +14,8 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// A catalog's categories and properties as one call reads and changes them (CatalogDraft): copies, read only as far as the
-// call needs them, so the cost grows with what the call touches, never with the catalog. Paths and ids are found as
-// get_catalog_structure shows them, after the changes the call has planned so far.
+// Read only as far as the call needs, so the cost grows with what the call touches, never with the catalog; paths and
+// ids are found as get_catalog_structure shows them.
 public class CatalogDraftTree(
     ICatalogService catalogService,
     ICategoryService categoryService,
@@ -24,12 +23,10 @@ public class CatalogDraftTree(
     ILinkSearchService linkSearchService,
     CatalogAccess access)
 {
-    // A page of the categories read under one category.
     public const int PageSize = 500;
 
     public virtual async Task<CatalogDraft> CreateAsync(ClaimsPrincipal user, Catalog catalog, bool isApprovedRun)
     {
-        // The catalog with its own properties.
         var full = (await catalogService.GetAsync([catalog.Id], CatalogResponseGroup.Full.ToString())).FirstOrDefault() ?? catalog;
 
         var draft = AbstractTypeFactory<CatalogDraft>.TryCreateInstance();
@@ -46,7 +43,6 @@ public class CatalogDraftTree(
         return draft;
     }
 
-    // The draft of a catalog the call creates: it has no categories, properties or links to read.
     public virtual CatalogDraft CreateNew(ClaimsPrincipal user, Catalog catalog, bool isApprovedRun)
     {
         var draft = AbstractTypeFactory<CatalogDraft>.TryCreateInstance();
@@ -62,7 +58,6 @@ public class CatalogDraftTree(
         return draft;
     }
 
-    // The categories under a category, or at the catalog's root, after the changes planned so far.
     public virtual async Task<IList<CatalogDraftCategory>> GetChildrenAsync(CatalogDraft draft, CatalogDraftCategory parent)
     {
         parent.Children ??= parent.IsNew || parent.IsLinked ? [] : await ReadChildrenAsync(draft, parent);
@@ -70,8 +65,7 @@ public class CatalogDraftTree(
         return parent.Children.Where(x => !x.IsRemoved).ToList();
     }
 
-    // A category by its path ("Printers > Laser", names ignoring case) or its id, after the changes planned so far; null
-    // when there is none. By id, only the catalog's own saved categories are found.
+    // By id, only the catalog's own saved categories are found; null when there is none.
     public virtual async Task<CatalogDraftCategory> FindAsync(CatalogDraft draft, string pathOrId)
     {
         var value = pathOrId?.Trim();
@@ -121,7 +115,6 @@ public class CatalogDraftTree(
         return draft.Categories.TryGetValue(id, out var node) && !IsRemoved(node) ? node : null;
     }
 
-    // A category's own properties, or the catalog's own for the root, with the changes planned so far.
     public virtual async Task<IList<Property>> GetPropertiesAsync(CatalogDraftCategory node)
     {
         node.Properties ??= node.IsNew || node.IsLinked ? [] : await ReadPropertiesAsync(node);
@@ -129,7 +122,6 @@ public class CatalogDraftTree(
         return node.Properties;
     }
 
-    // The category above a category, or the root, that gives it a property of this name; null when none does.
     public virtual async Task<CatalogDraftCategory> FindInheritedOwnerAsync(CatalogDraftCategory node, string name)
     {
         for (var owner = node.Parent; owner != null; owner = owner.Parent)
@@ -143,7 +135,7 @@ public class CatalogDraftTree(
         return null;
     }
 
-    // A category the call adds, under a parent whose categories were read: it has a key of its own until it is saved.
+    // The parent's categories must have been read; the new one has a key of its own until it is saved.
     public virtual CatalogDraftCategory AddNew(CatalogDraft draft, CatalogDraftCategory parent, Category category)
     {
         var node = AbstractTypeFactory<CatalogDraftCategory>.TryCreateInstance();
@@ -160,7 +152,7 @@ public class CatalogDraftTree(
         return node;
     }
 
-    // A move planned in the draft, under a parent whose categories were read.
+    // The new parent's categories must have been read.
     public virtual void Move(CatalogDraftCategory node, CatalogDraftCategory parent)
     {
         node.Parent.Children.Remove(node);
@@ -169,7 +161,6 @@ public class CatalogDraftTree(
         node.Category.ParentId = parent.IsRoot ? null : parent.Key;
     }
 
-    // Removed by the call, itself or with a category above it.
     public virtual bool IsRemoved(CatalogDraftCategory node)
     {
         for (var current = node; current != null; current = current.Parent)
@@ -183,16 +174,12 @@ public class CatalogDraftTree(
         return false;
     }
 
-    // "category 'Printers > Laser'", or "catalog 'Office'" for the root.
     public virtual string Describe(CatalogDraft draft, CatalogDraftCategory node)
     {
         return node == null || node.IsRoot ? $"catalog '{draft.Catalog.Name}'" : $"category '{node.Path}'";
     }
 
-    // Walks the path from the root, one level at a time. A name that two categories of a level share is refused with
-    // their ids, or with their count in an approved run, whose answer is kept for the requester: the categories linked in
-    // are read with the approver's access. A path that goes on below a category linked from another catalog is refused,
-    // as its subcategories belong to that catalog.
+    // A path below a category linked from another catalog is refused, as its subcategories belong to that catalog.
     protected virtual async Task<CatalogDraftCategory> FindByPathAsync(CatalogDraft draft, string path)
     {
         var names = path.Split('>', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -230,17 +217,14 @@ public class CatalogDraftTree(
         return node;
     }
 
-    // The refusal of a path whose name several categories of a level share: with their ids, or with their count in an
-    // approved run, whose answer is kept for the requester.
+    // With the ids, or only their count in an approved run: its answer is kept for the requester.
     protected virtual string GetSharedNameError(CatalogDraft draft, string path, IList<CatalogDraftCategory> matches)
     {
         return $"'{path}' names {matches.Count} categories: give the id of one of " +
             (draft.IsApprovedRun ? "them." : $"{string.Join(", ", matches.Select(x => x.IsNew ? "a category this call adds" : x.Key))}.");
     }
 
-    // The saved categories under a category: its own subcategories, and the categories of other catalogs linked into it
-    // that the user may read. The catalog's own categories need no check each: the tools check catalog:categories:read on
-    // the catalog first.
+    // The own subcategories need no check each: the tools check catalog:categories:read on the catalog first.
     protected virtual async Task<IList<CatalogDraftCategory>> ReadChildrenAsync(CatalogDraft draft, CatalogDraftCategory parent)
     {
         var children = new List<CatalogDraftCategory>();
@@ -282,8 +266,6 @@ public class CatalogDraftTree(
         }
     }
 
-    // The categories linked into a category, or into the catalog's root, that the user may read: the link search read to
-    // its end, a page at a time, as the own subcategories are.
     protected virtual async Task<IList<Category>> GetLinkedChildrenAsync(CatalogDraft draft, CatalogDraftCategory parent)
     {
         var linked = new List<Category>();
@@ -321,8 +303,7 @@ public class CatalogDraftTree(
         }
     }
 
-    // A saved category read into the draft. A linked one is kept out of the draft's list of the catalog's categories: it
-    // is not one of them, and it may show in several places.
+    // A linked one stays out of draft.Categories: it is not one of the catalog's, and it may show in several places.
     protected virtual CatalogDraftCategory AddSaved(CatalogDraft draft, CatalogDraftCategory parent, Category category, bool isLinked)
     {
         var node = AbstractTypeFactory<CatalogDraftCategory>.TryCreateInstance();
@@ -339,7 +320,7 @@ public class CatalogDraftTree(
         return node;
     }
 
-    // The category's own properties, as copies: CategoryService gives every property it has, the inherited ones marked.
+    // CategoryService gives every property, the inherited ones marked, so only its own are kept.
     protected virtual async Task<IList<Property>> ReadPropertiesAsync(CatalogDraftCategory node)
     {
         var category = (await categoryService.GetAsync([node.Key], CategoryResponseGroup.WithProperties.ToString())).FirstOrDefault();

@@ -22,12 +22,8 @@ using CatalogSettings = VirtoCommerce.CatalogModule.Core.ModuleConstants.Setting
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 
-// Catalog's part of a product as a store sells it: its content, category and flags. Its check mirrors the storefront's
-// rules (X-Catalog lists products from the search index with is:product, status:visible, the store's catalog in
-// __outline and the date window; X-Catalog and X-Cart sell only an active, buyable product that the index finds). Catalog
-// cannot call those modules, as they depend on it: each rule is a protected virtual method, so a solution that changes
-// the storefront's rules changes the check the same way. Its plan checks a product with the validators ItemService saves
-// it with, the ones the platform registers, so a solution's own validators check it too.
+// Its check mirrors the storefront's rules (X-Catalog, X-Cart), which Catalog cannot call as they depend on it: each
+// rule is a protected virtual method, so a solution that changes those rules changes the check the same way.
 public partial class CatalogProductSetupPart(
     IProductSetupFindings setupFindings,
     ProductIndexingTexts indexingTexts,
@@ -46,11 +42,9 @@ public partial class CatalogProductSetupPart(
 {
     public const string PartName = "product";
 
-    // The review type the storefront's product description shows first: X-Catalog's "description" field takes the type its
-    // caller names, this one when it names none.
+    // The type X-Catalog's "description" field shows when its caller names none.
     public const string StorefrontReviewType = "FullReview";
 
-    // The ids of the part's findings.
     public static class FindingIds
     {
         public const string NotInIndex = "product-not-in-index";
@@ -66,8 +60,7 @@ public partial class CatalogProductSetupPart(
         public const string RequiredPropertyMissing = "product-required-property-missing";
     }
 
-    // How far the index's copy of a product may lag behind its last save before it counts as outdated: the providers keep
-    // dates at different precisions.
+    // The search providers keep dates at different precisions.
     public static readonly TimeSpan IndexLagTolerance = TimeSpan.FromSeconds(1);
 
     public virtual string Name => PartName;
@@ -85,8 +78,7 @@ public partial class CatalogProductSetupPart(
 
     public virtual async Task<IList<McpFinding>> CheckAsync(ProductSetupContext context)
     {
-        // Without the index, the rules that matter most cannot be decided: the setup service reports the part as not
-        // checked.
+        // The rules that matter most need the index: the setup service reports the part as not checked.
         if (context.Index == null)
         {
             throw new InvalidOperationException("The search index could not be read.");
@@ -126,8 +118,6 @@ public partial class CatalogProductSetupPart(
         return findings;
     }
 
-    // The storefront reads products from the search index only: a product that is not there is neither listed nor found
-    // by its id, and the cart refuses it.
     protected virtual McpFinding CheckInIndex(ProductSetupContext context, CatalogProduct product, string indexingSentence)
     {
         if (context.Index.TryGetValue(product.Id, out var state) && state.IsIndexed)
@@ -144,7 +134,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // The index holds the product as it was before its last change, which the storefront shows until the index updates.
     protected virtual McpFinding CheckIndexUpToDate(ProductSetupContext context, CatalogProduct product, string indexingSentence)
     {
         if (!context.Index.TryGetValue(product.Id, out var state) || !state.IsIndexed || state.ModifiedDate == null || product.ModifiedDate == null)
@@ -169,7 +158,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // The storefront lists and sells a product only between its start and end dates.
     protected virtual McpFinding CheckDates(CatalogProduct product, DateTime now)
     {
         var start = ToUtc(product.StartDate);
@@ -198,7 +186,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // An inactive product is hidden: the index marks it hidden, the storefront does not list it and the cart refuses it.
     protected virtual McpFinding CheckActive(CatalogProduct product)
     {
         if (product.IsActive == true)
@@ -215,7 +202,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // A product under an inactive category is indexed as hidden, so the storefront does not list it.
     protected virtual McpFinding CheckCategoriesActive(CatalogProduct product)
     {
         if (product.ParentCategoryIsActive)
@@ -233,7 +219,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // A product that is not buyable is listed, but it cannot be bought.
     protected virtual McpFinding CheckBuyable(CatalogProduct product)
     {
         if (product.IsBuyable == true)
@@ -250,8 +235,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // The storefront shows the products whose outline reaches the store's catalog: its own categories, the categories
-    // linked into it and the products linked into it.
     protected virtual McpFinding CheckInStoreCatalog(ProductSetupContext context, CatalogProduct product)
     {
         if (context.StoreCatalog != null && GetStoreOutline(context, product) != null)
@@ -273,7 +256,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // Customers buy the variations of a product that has them.
     protected virtual McpFinding CheckVariations(CatalogProduct product, int variationCount)
     {
         if (variationCount == 0)
@@ -306,7 +288,7 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // A description in each of the store's languages: one without a language serves every language.
+    // A description without a language serves every language.
     protected virtual McpFinding CheckDescriptions(ProductSetupContext context, CatalogProduct product)
     {
         var reviews = (product.Reviews ?? []).Where(x => !string.IsNullOrWhiteSpace(x.Content)).ToList();
@@ -334,7 +316,7 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // A required property without a value: the save does not refuse it, but the product misses what its category asks for.
+    // The save does not refuse a required property without a value, so the check does.
     protected virtual McpFinding CheckRequiredProperties(CatalogProduct product)
     {
         var missing = GetOwnProperties(product)
@@ -357,7 +339,6 @@ public partial class CatalogProductSetupPart(
         return finding;
     }
 
-    // The product's state, in the shape of Catalog's fields of a product row.
     protected virtual CatalogProductSection GetState(ProductSetupContext context, CatalogProduct product)
     {
         var defaultLanguage = context.Store?.DefaultLanguage;
@@ -367,8 +348,8 @@ public partial class CatalogProductSetupPart(
         section.Name = product.Name;
         section.Category = categoryPaths.GetPath(product, context.StoreCatalog?.Id);
         section.ParentSku = string.IsNullOrEmpty(product.MainProductId) ? null : product.MainProduct?.Code;
-        // The descriptions the storefront shows: in the default language also one without a language, which the storefront
-        // shows in every language; in the other languages only one of the language.
+        // In the default language also one without a language, which the storefront shows in every language;
+        // elsewhere only one of the language.
         section.Description = GetStorefrontReview(reviews, defaultLanguage)?.Content.EmptyToNull();
         section.Descriptions = GetStoreLanguages(context)
             .Where(x => !x.EqualsIgnoreCase(defaultLanguage))
@@ -388,7 +369,6 @@ public partial class CatalogProductSetupPart(
         return section;
     }
 
-    // The properties a product row sets: a product's own ones, and a variation's own and variation ones.
     protected virtual IEnumerable<Property> GetOwnProperties(CatalogProduct product)
     {
         var isVariation = !string.IsNullOrEmpty(product.MainProductId);
@@ -396,8 +376,6 @@ public partial class CatalogProductSetupPart(
         return (product.Properties ?? []).Where(x => x.Type == PropertyType.Product || (isVariation && x.Type == PropertyType.Variation));
     }
 
-    // A property's value as a row takes it: a list for a property with several values, a dictionary value by its alias,
-    // a property in several languages in the store's default language.
     protected virtual object GetValue(Property property, string language)
     {
         var values = (property.Values ?? []).Where(x => x.Value != null || !string.IsNullOrEmpty(x.Alias)).ToList();
@@ -418,20 +396,16 @@ public partial class CatalogProductSetupPart(
         return (property.Values ?? []).Any(x => !string.IsNullOrEmpty(x.ValueId) || !string.IsNullOrWhiteSpace(x.Value?.ToString()));
     }
 
-    // The description the storefront shows in a language, among the reviews, by X-Catalog's rule for a product's
-    // description (ProductType's "description" field): of the reviews of the type StorefrontReviewType, the one in the
-    // language, else the first without a language; when there is neither, the same among all the reviews. Catalog cannot
-    // call X-Catalog, which depends on it: a solution that changes the storefront's rule overrides this method, and
-    // get_product and the rows' descriptions follow.
+    // X-Catalog's rule for a product's description (ProductType's "description" field), which Catalog cannot call: a
+    // solution that changes that rule overrides this method, and get_product and the rows follow.
     protected virtual EditorialReview GetStorefrontReview(IList<EditorialReview> reviews, string language)
     {
         return GetBestLanguageMatch(reviews.Where(x => x.ReviewType.EqualsIgnoreCase(StorefrontReviewType)).ToList(), language)
             ?? GetBestLanguageMatch(reviews, language);
     }
 
-    // The review type of a new description: the first of the installation's review types, as the back office gives a new
-    // review the first type of the list it reads (the setting's saved values, else its built-in ones); the built-in default
-    // when the list is empty.
+    // The first review type, as the back office gives a new review: the setting's saved values, else its built-in ones;
+    // the built-in default when the list is empty.
     protected virtual async Task<string> GetNewReviewTypeAsync()
     {
         var descriptor = CatalogSettings.General.EditorialReviewTypes;
@@ -450,7 +424,6 @@ public partial class CatalogProductSetupPart(
             .ToList();
     }
 
-    // The product's outline in the store's catalog, as customers browse to it, as the platform finds one (OutlineExtensions).
     protected virtual Outline GetStoreOutline(ProductSetupContext context, CatalogProduct product)
     {
         var storeCatalogId = context.StoreCatalog?.Id;
@@ -471,7 +444,6 @@ public partial class CatalogProductSetupPart(
         return null;
     }
 
-    // The number of variations of each product, in one query.
     protected virtual async Task<IDictionary<string, int>> GetVariationCountsAsync(IList<CatalogProduct> products)
     {
         var ids = products.Where(x => string.IsNullOrEmpty(x.MainProductId)).Select(x => x.Id).ToList();
@@ -498,8 +470,7 @@ public partial class CatalogProductSetupPart(
         return setupFindings.ForProduct(product, Name, id, severity);
     }
 
-    // The first review in the language, else the first without a language, as X-Catalog matches a language
-    // (FirstBestMatchForLanguage).
+    // As X-Catalog matches a language (FirstBestMatchForLanguage).
     protected static EditorialReview GetBestLanguageMatch(IList<EditorialReview> reviews, string language)
     {
         return reviews.FirstOrDefault(x => x.LanguageCode.EqualsIgnoreCase(language)) ?? reviews.FirstOrDefault(x => x.LanguageCode == null);

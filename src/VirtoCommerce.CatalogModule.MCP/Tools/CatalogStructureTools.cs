@@ -21,8 +21,7 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// A catalog's categories and properties, and what a virtual catalog links. A category tree and its properties belong to the
-// catalog, whichever stores sell from it, so these tools take the catalog by its id.
+// A category tree belongs to the catalog, whichever stores sell from it, so these tools take the catalog by its id.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 [McpPermission(CatalogPermissions.Read)]
@@ -37,15 +36,12 @@ public class CatalogStructureTools(
     ILinkSearchService linkSearchService,
     IPropertyDictionaryItemSearchService dictionaryItemSearchService)
 {
-    // The most categories in one answer: category opens a branch, depth limits the levels.
     public const int MaxCategories = 200;
     public const int DefaultDepth = 2;
     public const int MaxDepth = 10;
 
-    // The most values listed per dictionary property.
     public const int MaxDictionaryValues = 20;
 
-    // The most products linked into a virtual catalog listed in one answer.
     public const int MaxProductLinks = 200;
 
     public const string LinksLeftOutNote = "Some linked categories or products belong to catalogs you may not read: they are not shown.";
@@ -69,7 +65,6 @@ public class CatalogStructureTools(
         var catalog = await access.GetReadableCatalogAsync(user, catalog_id);
         await access.EnsureAllowedAsync(user, catalog, CatalogPermissions.CategoriesRead,
             $"Your {CatalogPermissions.CategoriesRead} permission does not cover catalog '{catalog_id}'.");
-        // The catalog's own properties come with it.
         catalog = await catalogService.GetByIdAsync(catalog.Id, CatalogResponseGroup.Full.ToString());
 
         var responseGroup = $"{CategoryResponseGroup.Info},{CategoryResponseGroup.WithProperties}";
@@ -156,7 +151,7 @@ public class CatalogStructureTools(
         };
     }
 
-    // A virtual catalog whose categories the user may read; a physical one is refused, as get_catalog_structure shows it.
+    // A physical one is refused, as get_catalog_structure shows it.
     protected virtual async Task<Catalog> GetReadableVirtualCatalogAsync(ClaimsPrincipal user, string catalogId)
     {
         var catalog = await access.GetReadableCatalogAsync(user, catalogId);
@@ -172,8 +167,7 @@ public class CatalogStructureTools(
         return catalog;
     }
 
-    // The own category of the virtual catalog that the call opens, or null for its root; a category linked in from another
-    // catalog is refused, as that catalog's structure shows its subtree.
+    // A category linked in from another catalog is refused, as that catalog's structure shows its subtree.
     protected virtual async Task<CatalogTreeNode> FindOwnCategoryAsync(ClaimsPrincipal user, Catalog catalog, string category, string responseGroup)
     {
         var start = await tree.FindAsync(user, catalog, category, responseGroup);
@@ -187,8 +181,7 @@ public class CatalogStructureTools(
         return start;
     }
 
-    // The virtual catalog's own categories, level by level, and the categories linked into each one (or into the root,
-    // under the empty key), which are listed as links and not opened.
+    // Links by the own category they go into, the root's under the empty key; linked categories are not opened.
     protected virtual async Task<(CatalogTreeWalk Walk, Dictionary<string, IList<Category>> Links)> WalkOwnCategoriesAsync(
         ClaimsPrincipal user, Catalog catalog, CatalogTreeNode start, int levels, string responseGroup)
     {
@@ -221,8 +214,7 @@ public class CatalogStructureTools(
         return (walk, linksByParent);
     }
 
-    // Adds the own categories among the children that the walk has not seen to it and to the next level, while it holds
-    // fewer than MaxCategories: false when it is full, which cuts it.
+    // False when the walk is full, which cuts it.
     protected virtual bool AddOwnToWalk(CatalogTreeWalk walk, IEnumerable<CatalogTreeNode> children, ISet<string> seen, IList<CatalogTreeNode> next)
     {
         foreach (var child in children.Where(x => !x.IsLinked && seen.Add(x.Category.Id)))
@@ -240,8 +232,7 @@ public class CatalogStructureTools(
         return true;
     }
 
-    // The products linked into the categories, and into the catalog's root when asked, that the user may read: by the id of
-    // the category they are linked into, the empty key for the root.
+    // By the id of the category they are linked into, the empty key for the root.
     protected virtual async Task<(IList<CatalogProduct> Products, Dictionary<string, IList<CatalogProduct>> ByCategory, bool Cut, bool LeftOut)> GetProductLinksAsync(
         ClaimsPrincipal user, Catalog catalog, IList<string> categoryIds, bool includeRoot)
     {
@@ -315,9 +306,7 @@ public class CatalogStructureTools(
         return rows;
     }
 
-    // A linked category with its path in its own catalog and the products it brings in; a linked product with its SKU. The
-    // product count shows only with catalog:products:read on the linked category's catalog, as every product figure: without
-    // it, the row leaves the count out.
+    // A product count shows only with catalog:products:read on the linked category's catalog, as every product figure.
     protected virtual async Task<IList<object>> GetLinkRowsAsync(ClaimsPrincipal user, IList<Category> categories, IList<CatalogProduct> products,
         Dictionary<string, string> catalogNames)
     {
@@ -348,20 +337,17 @@ public class CatalogStructureTools(
         return rows;
     }
 
-    // The products of the category's own catalog in its subtree, in the database: the cost grows with the subtree, not the
-    // catalog. Products of other catalogs linked into the subtree are not counted.
+    // Products of other catalogs linked into the subtree are not counted.
     protected virtual Task<int> CountProductsAsync(Category category)
     {
         return linkPlanner.CountProductsAsync(category);
     }
 
-    // The category's path in its own catalog: "Printers > Inkjet Printers".
     protected virtual string GetOwnPath(Category category)
     {
         return linkPlanner.GetOwnPath(category);
     }
 
-    // The properties a category adds: its own, not the ones it inherits.
     protected virtual IList<Property> GetOwnProperties(Category category)
     {
         return (category.Properties ?? []).Where(x => !x.IsInherited && x.CategoryId.EqualsIgnoreCase(category.Id)).ToList();
@@ -386,7 +372,6 @@ public class CatalogStructureTools(
         };
     }
 
-    // The first values of each dictionary property, by alias, and how many it has.
     protected virtual async Task<Dictionary<string, (IList<string> Values, int Total)>> GetDictionaryValuesAsync(IEnumerable<Property> properties)
     {
         var result = new Dictionary<string, (IList<string> Values, int Total)>(StringComparer.OrdinalIgnoreCase);
@@ -411,7 +396,6 @@ public class CatalogStructureTools(
         return catalogs.ToDictionary(x => x.Id, x => x.Name, StringComparer.OrdinalIgnoreCase);
     }
 
-    // "120 categories in 2 levels", and what was cut.
     protected virtual string GetShownText(CatalogTreeWalk walk, int levels)
     {
         var count = walk.Nodes.Count == 1 ? "1 category" : $"{walk.Nodes.Count} categories";

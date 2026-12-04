@@ -7,7 +7,7 @@ namespace VirtoCommerce.CatalogModule.MCP;
 
 public static class CatalogMcpServiceCollectionExtensions
 {
-    // The services the catalog manager tools use. The tools themselves are added by AddMcpCapabilities.
+    // The tools themselves are added by AddMcpCapabilities.
     public static IServiceCollection AddCatalogMcpServices(this IServiceCollection services)
     {
         services.AddTransient<CatalogAccess>();

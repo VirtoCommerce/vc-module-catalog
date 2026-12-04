@@ -13,14 +13,12 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The stores a catalog reaches: those that sell from it directly, and those whose catalog links its categories or
-// products. A change of the catalog reaches every one of them, whether the user may read them or not, so an answer counts
-// them all and names only the ones the user may read: the only figure about objects the user may not read.
+// A change reaches every store that sells from the catalog, readable or not, so an answer counts them all and names
+// only the readable ones: the only figure about objects the user may not read.
 public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupService productSetupService, CatalogAccess access)
 {
-    // Every store under each catalog it sells from, its own catalog included, read once per call: an installation has
-    // few stores. storeCatalogs: the stores' catalogs the call worked out already, by store id, which are taken as they are;
-    // the ones worked out here are added, so the call works out each store's catalogs once.
+    // Every store, read once per call: an installation has few stores. storeCatalogs, by store id: taken as they are,
+    // and the ones worked out here are added to it.
     public virtual async Task<IDictionary<string, IList<Store>>> GetStoresByCatalogAsync(IDictionary<string, StoreCatalogs> storeCatalogs = null)
     {
         var result = new Dictionary<string, IList<Store>>(StringComparer.OrdinalIgnoreCase);
@@ -53,14 +51,11 @@ public class CatalogReach(IStoreSearchService storeSearchService, IProductSetupS
         return result;
     }
 
-    // "B2B-store, Foo and 2 other stores", "2 stores you may not read", or "no store".
     public virtual string Describe(ClaimsPrincipal user, IDictionary<string, IList<Store>> storesByCatalog, string catalogId)
     {
         return DescribeStores(user, storesByCatalog.TryGetValue(catalogId, out var list) ? list : []);
     }
 
-    // The stores a change of products of the catalogs reaches, as a sentence: the stores the user may read are named and the
-    // others counted. view: the store of the call, whose catalogs the call worked out already.
     public virtual async Task<string> DescribeProductStoresAsync(ClaimsPrincipal user, IList<string> catalogIds, CatalogStoreView view = null)
     {
         var known = new Dictionary<string, StoreCatalogs>(StringComparer.OrdinalIgnoreCase);

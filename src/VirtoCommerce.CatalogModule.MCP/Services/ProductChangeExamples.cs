@@ -14,22 +14,16 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The picture of a change of many products in its preview, the same in save_products, delete_products and the two sale
-// tools: the products counted by category, which describes every one of them, and examples as the rows of the preview's
-// table (McpChangePreview.Changes: the SKU, the name now and what happens), which the Agent approvals screen draws. Data
-// is shortened as McpShorteningExtensions does: names cut, long lists of categories named in part, 20 examples of a
-// long change. The rows are the ones the requester's plan found in the catalogs they may read, so nothing else is named.
+// The same preview picture in every bulk product tool, from the rows the requester's plan found in the catalogs they
+// may read, so nothing else is named.
 public class ProductChangeExamples(IItemService itemService, ProductCategoryPaths categoryPaths)
 {
-    // The category of a product at a catalog's root.
     public const string NoCategory = "no category";
 
-    // What the counts read of a variation's parent that is not a row of the call.
     public const string ParentResponseGroup = $"{nameof(ItemResponseGroup.ItemInfo)},{nameof(ItemResponseGroup.Outlines)}";
 
-    // "Clothing > Jackets 84, Footwear > Hiking Boots 84": the rows by the category path get_product shows, the largest
-    // first, then by name. A row that names a category counts in it (a new product, or one moved), a new variation in its
-    // parent's, and getVariationCount gives the variations a row's product takes with it (a deletion), counted with it.
+    // A new or moved product counts in the row's category, a new variation in its parent's; getVariationCount gives the
+    // variations a row's product takes with it, as in a deletion.
     public virtual async Task<string> CountByCategoryAsync(CatalogStoreView view, IList<ProductSetupRow> rows, Func<ProductSetupRow, int> getVariationCount)
     {
         var rowsById = rows.ToDictionary(x => x.Product.Id, StringComparer.OrdinalIgnoreCase);
@@ -55,17 +49,13 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         return text;
     }
 
-    // The examples of the rows: every row up to 30, else 20 picked by SKU, the same for the same products whatever the
-    // call's order (McpShorteningExtensions.PickExamples), and listed in the call's order. Two products of one SKU are told
-    // apart by their ids; a new product has none yet, so its row's place decides.
+    // Two products of one SKU are told apart by their ids; a new product has none yet, so its row's place decides.
     public virtual IList<ProductSetupRow> Pick(IList<ProductSetupRow> rows)
     {
         return rows.PickExamples(x => x.Product.Code, x => x.IsNewProduct ? null : x.Product.Id);
     }
 
-    // Adds the examples to the preview's table, each its SKU as the field (with the product's id when two examples share
-    // the SKU, as the screen keys its rows by the field), its name now, cut, and what happens to it, from describe; then
-    // the line that says how many products the table shows, when it shows only some.
+    // A SKU two examples share gets the product's id too: the approvals screen keys its rows by the field.
     public virtual IList<ProductSetupRow> AddExamples(McpChangePreview preview, IList<ProductSetupRow> rows, Func<ProductSetupRow, (string Now, string After)> describe)
     {
         var examples = Pick(rows);
@@ -76,8 +66,8 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         {
             var (now, after) = describe(row);
 
-            // Added as it is, not by AddChange, which leaves out a change whose values are equal: a product may be named as
-            // what happens to it, such as one named "hidden" that is hidden.
+            // Not by AddChange, which leaves out a change whose values are equal: a product may be named as what
+            // happens to it, such as one named "hidden" that is hidden.
             var change = AbstractTypeFactory<McpFieldChange>.TryCreateInstance();
             change.Field = repeated.Contains(row.Product.Code) ? $"{row.Product.Code} ({row.Product.Id})" : row.Product.Code;
             change.From = now.ShortenText();
@@ -95,8 +85,6 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         return examples;
     }
 
-    // The category path of a row's product, as get_product shows it: in the store's catalog, else in the product's own, each
-    // only when the user may read that catalog's categories.
     protected virtual string GetPath(CatalogStoreView view, ProductSetupRow row, IDictionary<string, ProductSetupRow> rowsById,
         IDictionary<string, CatalogProduct> parents)
     {
@@ -119,7 +107,6 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         return categoryPaths.GetPath(row.Product, view.StoreCatalog?.Id, view.CategoryReadableCatalogIds);
     }
 
-    // The parents of the new variations whose parent is not a row here, with their outlines.
     protected virtual async Task<IDictionary<string, CatalogProduct>> GetParentsAsync(IList<ProductSetupRow> rows, IDictionary<string, ProductSetupRow> rowsById)
     {
         var ids = rows

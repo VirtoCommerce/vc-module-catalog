@@ -21,14 +21,8 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// Who may work on what, by the platform's own rules, with the user of the call: the requester in a dry run, the approver
-// in an approved run. Three gates:
-// 1. A store, by Store's rule: store:read granted globally or for the store (StoreSelectedScope).
-// 2. Catalogs, categories, properties and products: the call the catalog API makes, IAuthorizationService with
-//    CatalogAuthorizationRequirement, whose handler limits a permission to catalogs (SelectedCatalogScope) and falls back
-//    from the category and product permissions to the general ones.
-// 3. Prices, stock and centers: their modules cannot limit permissions, so they count only when granted globally; they
-//    are reached only through the first two gates.
+// The platform's own rules: a store by Store's rule (store:read, StoreSelectedScope), catalog objects through the
+// catalog handler as the catalog API checks them, prices, stock and centers by global grants only.
 public class CatalogAccess(
     IAuthorizationService authorizationService,
     IStoreService storeService,
@@ -37,7 +31,6 @@ public class CatalogAccess(
 {
     public const string StoreScopeType = nameof(StoreSelectedScope);
 
-    // Gate 1: the store, with McpForbiddenException when the user may not read it.
     public virtual async Task<Store> GetReadableStoreAsync(ClaimsPrincipal user, string storeId)
     {
         if (string.IsNullOrWhiteSpace(storeId))
@@ -54,9 +47,7 @@ public class CatalogAccess(
             ?? throw new McpException($"Store '{storeId}' was not found. get_catalog_overview lists the stores you manage.");
     }
 
-    // The store and the catalogs it sells from, as the user may see them: the lists and figures of the store's products
-    // cover the physical catalogs whose products the user may read. storeCatalogs: the store's catalogs as the call worked
-    // them out already, such as for another user's view of the store; left out, they are worked out here.
+    // storeCatalogs: worked out already in the call, such as for another user's view of the store.
     public virtual async Task<CatalogStoreView> GetStoreViewAsync(ClaimsPrincipal user, string storeId, StoreCatalogs storeCatalogs = null)
     {
         var store = await GetReadableStoreAsync(user, storeId);
@@ -81,8 +72,6 @@ public class CatalogAccess(
         view.StoreCatalogs = storeCatalogs;
         view.ReadableCatalogs = storeCatalogs.Catalogs.Where(x => readableIds.ContainsIgnoreCase(x.Id)).ToList();
         view.OtherCatalogIds = storeCatalogs.Catalogs.Select(x => x.Id).Where(x => !readableIds.ContainsIgnoreCase(x)).ToList();
-        // An index query leaves out every product linked into a catalog the user may not read, so a readable catalog whose
-        // products such a catalog links makes the figures fall short.
         view.IndexFiguresExact = !view.OtherCatalogIds.Any(other =>
             storeCatalogs.LinkedFrom.TryGetValue(other, out var linking) && linking.Any(readableIds.ContainsIgnoreCase));
         view.CategoryReadableCatalogIds = await GetCategoryReadableCatalogIdsAsync(user, view.ReadableCatalogs.Prepend(view.StoreCatalog).Select(x => x.Id).ToList());
@@ -90,8 +79,7 @@ public class CatalogAccess(
         return view;
     }
 
-    // The catalogs among catalogIds whose categories the user may read, each checked as the catalog tree checks a category:
-    // catalog:categories:read on its catalog, through the catalog handler.
+    // Checked as the catalog tree checks a category: catalog:categories:read on its catalog.
     public virtual async Task<IList<string>> GetCategoryReadableCatalogIdsAsync(ClaimsPrincipal user, IList<string> catalogIds)
     {
         var result = new List<string>();
@@ -110,10 +98,8 @@ public class CatalogAccess(
         return result;
     }
 
-    // The ids of the catalogs whose products the user may read, or that another permission covers: each catalog checked on
-    // its own, as the products API checks a product of it, so catalog:products:read falls back to catalog:read catalog by
-    // catalog. One check of a catalog search for them all would not do: the handler keeps the first permission that leaves
-    // any of the catalogs and never falls back for the others.
+    // Each catalog checked on its own, so catalog:products:read falls back to catalog:read per catalog: one check of
+    // all would keep the first permission that leaves any of them and never fall back for the others.
     public virtual async Task<IList<string>> GetReadableCatalogIdsAsync(ClaimsPrincipal user, IList<Catalog> catalogs, string permission = CatalogPermissions.ProductsRead)
     {
         var result = new List<string>();
@@ -129,8 +115,6 @@ public class CatalogAccess(
         return result;
     }
 
-    // Gate 2 for any resource the catalog handler knows: a catalog, an object with a catalog id (category, product,
-    // property, link) or a list of them.
     public virtual async Task<bool> IsAllowedAsync(ClaimsPrincipal user, object resource, string permission)
     {
         var result = await authorizationService.AuthorizeAsync(user, resource, new CatalogAuthorizationRequirement(permission));
@@ -138,9 +122,8 @@ public class CatalogAccess(
         return result.Succeeded;
     }
 
-    // Gate 2 for an object with a catalog id, such as a product or a category, decided once per catalog and permission:
-    // the catalog handler decides such an object by its catalog id alone, and the platform's base handler by the user's
-    // grants alone, so the decisions of one call, kept in decisions, serve every object of a catalog.
+    // Decided once per catalog and permission: the catalog handler decides such an object by its catalog id alone and
+    // the base handler by the user's grants alone, so one call's decisions serve every object of a catalog.
     public virtual async Task<bool> IsAllowedAsync(ClaimsPrincipal user, IHasCatalogId resource, string permission,
         IDictionary<(string CatalogId, string Permission), bool> decisions)
     {
@@ -164,8 +147,6 @@ public class CatalogAccess(
         }
     }
 
-    // The objects of a list that the user may work on with the permission, each checked on its own catalog, once per
-    // catalog.
     public virtual async Task<IList<T>> FilterAllowedAsync<T>(ClaimsPrincipal user, IEnumerable<T> items, string permission)
         where T : IHasCatalogId
     {
@@ -183,8 +164,7 @@ public class CatalogAccess(
         return result;
     }
 
-    // A catalog the user may read, by its id: an unknown id and one the user may not read get the same answer, so the
-    // answer tells nothing about catalogs the user may not read.
+    // An unknown id and one the user may not read get the same answer, which tells nothing about unreadable catalogs.
     public virtual async Task<Catalog> GetReadableCatalogAsync(ClaimsPrincipal user, string catalogId)
     {
         if (string.IsNullOrWhiteSpace(catalogId))
@@ -203,8 +183,7 @@ public class CatalogAccess(
         return catalog;
     }
 
-    // Whether the user may read a part's state and findings: Catalog's part on the product's own catalog, any other part
-    // with its read permission granted globally, as its module cannot limit it.
+    // Catalog's part on the product's own catalog, any other part by a global grant: its module cannot limit it.
     public virtual async Task<bool> CanReadPartAsync(ClaimsPrincipal user, IProductSetupPart part, CatalogProduct product)
     {
         var permission = part.Permissions?.Read;
@@ -219,8 +198,7 @@ public class CatalogAccess(
             : IsGranted(user, permission, scopeType: null, value: null);
     }
 
-    // What a user needs to see a part's state and findings: "needs pricing:read". A part whose module names no read
-    // permission shows to no one.
+    // A part whose module names no read permission shows to no one.
     public virtual string GetReadRequirement(IProductSetupPart part)
     {
         var permission = part.Permissions?.Read;

@@ -15,15 +15,11 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 
-// Catalog's section of a product row: the row's own fields. The rows come resolved by the tools: an existing product's
-// copy, or a new product with its id, code, catalog, category and parent set, and the category an existing product moves
-// to, with the paths the user may read. A field the row leaves out changes nothing; an empty text clears a text field.
+// Catalog's section of a product row: a field the row leaves out changes nothing; an empty text clears a text field.
 public partial class CatalogProductSetupPart
 {
-    // The image group an uploaded image is linked in.
     public const string ImageGroup = "images";
 
-    // The dictionary values one search of the plan reads at a time.
     public const int DictionaryItemPageSize = 1000;
 
     public virtual Type SectionType => typeof(CatalogProductSection);
@@ -37,7 +33,7 @@ public partial class CatalogProductSetupPart
         foreach (var row in rows)
         {
             var plan = AbstractTypeFactory<McpSetupPartPlan>.TryCreateInstance();
-            // The tools check the row's product permission, create or update on its catalog, before the parts plan.
+            // Empty: the tools check the row's product permission on its catalog before the parts plan.
             plan.RequiredPermissions = [];
 
             if (row.GetSection(Name) is CatalogProductSection section)
@@ -45,8 +41,7 @@ public partial class CatalogProductSetupPart
                 PlanProduct(context, row, section, plan, dictionaryItems, newReviewType);
             }
 
-            // The part saves a new product and one the row changes (ApplyAsync), and no refused row: only those meet the
-            // save's checks.
+            // Only the rows the part saves (new or changed, not refused) meet the save's checks.
             if (plan.Errors.Count == 0 && (row.IsNewProduct || plan.Changes.Count > 0))
             {
                 await AddValidationErrorsAsync(row, plan);
@@ -58,8 +53,7 @@ public partial class CatalogProductSetupPart
         return result;
     }
 
-    // Saves the rows' products in one save, with their uploaded images linked; then moves the products whose category
-    // changes, with their variations, as the REST move does.
+    // Moves the products whose category changes, with their variations, as the REST move does.
     public virtual async Task ApplyAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
     {
         var catalogs = await GetCatalogsAsync(context, rows);
@@ -96,7 +90,6 @@ public partial class CatalogProductSetupPart
         }
     }
 
-    // newReviewType: the review type of a new description (GetNewReviewTypeAsync).
     protected virtual void PlanProduct(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
         IDictionary<string, PropertyDictionaryValues> dictionaryItems, string newReviewType)
     {
@@ -109,8 +102,7 @@ public partial class CatalogProductSetupPart
         }
         else if (IsMoved(row))
         {
-            // The move itself happens on save, through the product mover; the product's copy keeps its category. Both
-            // paths are the tools', as the user may read them.
+            // The move happens on save, through the product mover, so the product's copy keeps its category.
             plan.AddChange("category", row.CurrentCategoryPath, row.CategoryPath);
         }
 
@@ -126,9 +118,8 @@ public partial class CatalogProductSetupPart
         PlanImages(row, section, plan);
     }
 
-    // The checks ItemService runs when it saves a product (ValidateProductsAsync), on the product as the row leaves it: a
-    // row the save would refuse is refused here, before the approval, instead of failing its whole batch in the job. The
-    // refusal gives the validators' messages.
+    // The checks ItemService runs on save, so a row the save would refuse is refused before approval instead of failing
+    // its whole batch in the job.
     protected virtual async Task AddValidationErrorsAsync(ProductSetupRow row, McpSetupPartPlan plan)
     {
         var results = new[] { await productValidator.ValidateAsync(row.Product), await propertiesValidator.ValidateAsync(row.Product) };
@@ -164,7 +155,6 @@ public partial class CatalogProductSetupPart
         row.Product.Name = name;
     }
 
-    // A text field: left out keeps it, an empty text clears it.
     protected virtual void PlanText(McpSetupPartPlan plan, string field, string current, string value, Action<string> set)
     {
         if (value == null)
@@ -188,9 +178,6 @@ public partial class CatalogProductSetupPart
         set(value);
     }
 
-    // description: the store's default language; descriptions: the languages they name. A text changes the description of
-    // its language that the storefront shows (GetLanguageReview), or adds one of the type newReviewType; an empty text
-    // removes it. When the storefront would then show another description in the language, the plan warns.
     protected virtual void PlanDescriptions(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
         string newReviewType)
     {
@@ -214,15 +201,13 @@ public partial class CatalogProductSetupPart
 
             var from = GetLanguageReview(row.Product, language)?.Content;
             var to = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
-            // Whole texts: two descriptions that differ after their first characters are a change. A preview cuts them.
+            // Whole texts, so two that differ after their first characters are a change; the preview cuts them.
             plan.AddChange($"description ({language})", from, to);
             SetDescription(row.Product, language, to, newReviewType);
             AddShownDescriptionWarning(row, language, to, plan);
         }
     }
 
-    // The language's description (GetLanguageReview) changed in place, or a new one of the type newReviewType; null removes
-    // it.
     protected virtual void SetDescription(CatalogProduct product, string language, string text, string newReviewType)
     {
         product.Reviews ??= [];
@@ -250,16 +235,13 @@ public partial class CatalogProductSetupPart
         review.Content = text;
     }
 
-    // The description of the language that a row changes: the one the storefront shows among the product's descriptions in
-    // the language (GetStorefrontReview), so a row changes what customers see there; null when none is in the language. A
-    // description without a language is left as it is: it serves every language.
+    // The one the storefront shows among the descriptions in the language, so a row changes what customers see. One
+    // without a language is never changed: it serves every language.
     protected virtual EditorialReview GetLanguageReview(CatalogProduct product, string language)
     {
         return GetStorefrontReview((product.Reviews ?? []).Where(x => x.LanguageCode.EqualsIgnoreCase(language)).ToList(), language);
     }
 
-    // Warns when the storefront would show another description in the language than the row leaves there: one without a
-    // language of the type it shows first, or another one of the language that a removal leaves.
     protected virtual void AddShownDescriptionWarning(ProductSetupRow row, string language, string text, McpSetupPartPlan plan)
     {
         var shown = GetStorefrontReview(row.Product.Reviews ?? [], language);
@@ -277,9 +259,6 @@ public partial class CatalogProductSetupPart
             : $"SKU '{row.Sku}': in {language} the storefront shows its {kind} instead of the one this row sets; the back office changes that one.");
     }
 
-    // Properties by name among the product's own ones (a variation's variation ones too): each value converted to the
-    // property's type; a dictionary value matched by its alias or one of its values; null removes the values; a property
-    // with several values takes its complete list.
     protected virtual void PlanProperties(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
         IDictionary<string, PropertyDictionaryValues> dictionaryItems)
     {
@@ -320,13 +299,11 @@ public partial class CatalogProductSetupPart
         }
     }
 
-    // Whether a property keeps its value: the values as a change records them, a number by its value, so the 10.5 a row
-    // sends equals the 10.5000 the database keeps.
+    // By the formatted value, so the 10.5 a row sends equals the 10.5000 the database keeps.
     protected virtual bool IsSameValue(object from, object to)
     {
         return Format(from) == Format(to);
 
-        // A number without the trailing zeros of its scale.
         static string Format(object value)
         {
             return value switch
@@ -364,8 +341,7 @@ public partial class CatalogProductSetupPart
                 return result;
             }
 
-            // Linked to its property, as ItemService links the values it loads: the property's rules check a value through
-            // it (HasPropertiesValidator), in the plan and in the save.
+            // As ItemService links loaded values: HasPropertiesValidator checks a value through its property.
             propertyValue.Property = property;
             propertyValue.PropertyId = property.Id;
             propertyValue.PropertyName = property.Name;
@@ -396,7 +372,6 @@ public partial class CatalogProductSetupPart
         return value;
     }
 
-    // A value of a row as a value of the property's type, or null when it is none of them. save_products sets no other type.
     protected virtual object ConvertElement(PropertyValueType valueType, JsonElement element)
     {
         return valueType switch
@@ -410,13 +385,12 @@ public partial class CatalogProductSetupPart
         };
     }
 
-    // A text takes a string, a number or a boolean as it is written.
     protected virtual object ConvertText(JsonElement element)
     {
         return element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ? GetText(element) : null;
     }
 
-    // A JSON number, or a string that parses as one. A number a decimal cannot hold, such as 1e30, is no value of the property.
+    // A number a decimal cannot hold, such as 1e30, is no value of the property.
     protected virtual object ConvertNumber(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Number)
@@ -429,7 +403,6 @@ public partial class CatalogProductSetupPart
             : null;
     }
 
-    // A JSON number that an int holds, or a string that parses as one.
     protected virtual object ConvertInteger(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Number)
@@ -442,7 +415,6 @@ public partial class CatalogProductSetupPart
             : null;
     }
 
-    // true or false, or a string that parses as one.
     protected virtual object ConvertBoolean(JsonElement element)
     {
         if (element.ValueKind is JsonValueKind.True or JsonValueKind.False)
@@ -453,7 +425,6 @@ public partial class CatalogProductSetupPart
         return element.ValueKind == JsonValueKind.String && bool.TryParse(element.GetString(), out var flag) ? flag : null;
     }
 
-    // A string that parses as a date, in UTC: one without an offset is taken as UTC.
     protected virtual object ConvertDateTime(JsonElement element)
     {
         return element.ValueKind == JsonValueKind.String &&
@@ -483,7 +454,6 @@ public partial class CatalogProductSetupPart
         return value;
     }
 
-    // The property's values in the language: a property in several languages keeps its values in the other languages.
     protected virtual void SetValues(Property property, IList<PropertyValue> values, string language)
     {
         var kept = property.Multilanguage
@@ -493,8 +463,7 @@ public partial class CatalogProductSetupPart
         property.Values = kept.Concat(values).ToList();
     }
 
-    // images: the images the row names, compared by name with the ones the product links; the files of the names it does
-    // not link yet are looked up when the row is saved.
+    // Compared by name with the images the product links; the files of new names are looked up when the row is saved.
     protected virtual void PlanImages(ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan)
     {
         if (section.Images == null)
@@ -523,10 +492,8 @@ public partial class CatalogProductSetupPart
         }
     }
 
-    // The images the row names, in its order, as the plan compared them: an image the product links already under the name
-    // stays as it is, wherever its file is, such as one linked in the back office or uploaded through another store; a name
-    // the product does not link yet takes the file uploaded for the SKU. A file that was not uploaded is left out, and the
-    // row names it among its missing images.
+    // An image the product links under the name already stays, wherever its file is; a new name takes the file uploaded
+    // for the SKU, or is left out and named among the row's missing images.
     protected virtual async Task LinkImagesAsync(ProductSetupContext context, ProductSetupRow row, IList<string> names)
     {
         var current = (row.Product.Images ?? []).ToList();
@@ -549,8 +516,7 @@ public partial class CatalogProductSetupPart
         row.Product.Images = images;
     }
 
-    // The image of the file uploaded for the SKU under the name, or null when it was not uploaded, which the row records
-    // apart from its other warnings. An image the product links from that file already is kept, with its id and its texts.
+    // Null when the file was not uploaded; an image the product links from that file already is kept, with its id.
     protected virtual async Task<Image> GetUploadedImageAsync(ProductSetupContext context, ProductSetupRow row, string name, IList<Image> current)
     {
         var path = imagePaths.GetAssetPath(context.Store.Id, row.Sku, name);
@@ -560,8 +526,7 @@ public partial class CatalogProductSetupPart
             return null;
         }
 
-        // A linked image is matched by the path the save stores: ItemService gives Url as an absolute address and keeps the
-        // path in RelativeUrl.
+        // Matched by the stored path: ItemService gives Url as an absolute address and keeps the path in RelativeUrl.
         var image = current.FirstOrDefault(x => (string.IsNullOrEmpty(x.RelativeUrl) ? x.Url : x.RelativeUrl).EqualsIgnoreCase(path)) ??
             AbstractTypeFactory<Image>.TryCreateInstance();
         image.Url = path;
@@ -577,8 +542,7 @@ public partial class CatalogProductSetupPart
         return !row.IsNewProduct && row.Category != null && !row.Category.Id.EqualsIgnoreCase(row.Product.CategoryId);
     }
 
-    // The dictionary values of the dictionary properties the rows set, in one search, by property id: each property's values
-    // loaded once for the plan, which finds every row's value in them (PropertyDictionaryValues).
+    // In one search for all the rows, so each property's values are loaded once per plan.
     protected virtual async Task<IDictionary<string, PropertyDictionaryValues>> GetDictionaryItemsAsync(IList<ProductSetupRow> rows)
     {
         var propertyIds = rows
@@ -596,7 +560,7 @@ public partial class CatalogProductSetupPart
 
         var criteria = AbstractTypeFactory<PropertyDictionaryItemSearchCriteria>.TryCreateInstance();
         criteria.PropertyIds = propertyIds;
-        // Every value, in pages of 1,000, without copies: the values are matched, never changed.
+        // No copies: the values are matched, never changed.
         criteria.Take = DictionaryItemPageSize;
         var items = await dictionaryItemSearchService.SearchAllNoCloneAsync(criteria);
 
@@ -638,8 +602,7 @@ public partial class CatalogProductSetupPart
         };
     }
 
-    // A value as a change records it: a list joined, a date in ISO 8601, a text whole, so that two values that differ after
-    // their first characters are a change. A preview cuts long texts.
+    // Texts whole, so two values that differ after their first characters are a change; a preview cuts long texts.
     protected static string FormatValue(object value)
     {
         return value switch

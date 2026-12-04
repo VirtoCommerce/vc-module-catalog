@@ -1,8 +1,6 @@
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// What the job of a bulk product tool needs to know of its call: the approved change, whose arguments hold what the call
-// names, so it is kept once; the store; the user it runs as, the approver, and the change's requester, so the job does
-// only what both may do.
+// Holds the change's id, not its arguments, which the change keeps once.
 public class ProductJobPayload
 {
     public string PendingChangeId { get; set; }

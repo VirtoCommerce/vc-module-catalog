@@ -24,10 +24,7 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// Products added and updated by SKU, from rows of one format, for a store: always as a background job after approval, as
-// a call may hold thousands of rows. The dry run plans every row; the approved run plans them again as the approver, and
-// as the requester when another user approved the change, and queues the job, which saves them in batches and records
-// what it did.
+// Always a background job after approval, as a call may hold thousands of rows.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 public class ProductSaveTools(
@@ -43,11 +40,9 @@ public class ProductSaveTools(
     // The most rows a call takes: the dry run plans all of them before the call answers.
     public const int MaxRows = 5000;
 
-    // The examples whose field changes a preview shows in detail.
     public const int MaxRowsShown = 3;
 
-    // The changed fields an example's "updated: ..." names, before it counts the others, so that the table stays as narrow
-    // when rows set hundreds of fields.
+    // Keeps the table narrow when rows set hundreds of fields.
     public const int MaxFieldsNamed = 3;
 
     [McpServerTool(Name = "save_products", ReadOnly = false, Destructive = false, Idempotent = true)]
@@ -87,14 +82,12 @@ public class ProductSaveTools(
 
         EnsureChanges(rows);
 
-        // The dry run answers with the preview, which the submitted change keeps; the approved run with the job handle alone.
         if (dryRun)
         {
             return await CreatePreviewAsync(user, view, rows);
         }
 
         var payload = CreatePayload<ProductSaveJobPayload>(context, view, requesterId);
-        // The approved change keeps the rows; a call without a change carries them in the job itself.
         payload.Products = payload.PendingChangeId == null ? products : null;
 
         return await EnqueueAsync<ProductSaveJob>(context, payload, string.Create(CultureInfo.InvariantCulture,
@@ -132,9 +125,7 @@ public class ProductSaveTools(
         return $"Nothing to change: {CountRows(refused.Count)} refused, the others change nothing. {named}{more}";
     }
 
-    // The dry run's preview: what approval would save, as the requester may read it. The Agent approvals screen draws its
-    // warnings and its table: the summary with the products by category comes first, the table shows examples of the
-    // changed products, and the refused rows follow with their reasons.
+    // The approvals screen draws the warnings in order: the summary with the products by category comes first.
     protected virtual async Task<ProductSavePreview> CreatePreviewAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows)
     {
         var preview = AbstractTypeFactory<ProductSavePreview>.TryCreateInstance();
@@ -169,7 +160,6 @@ public class ProductSaveTools(
         return preview;
     }
 
-    // The stores that sell the rows' products: the ones the user may read by name, the others counted.
     protected virtual Task<string> GetSoldByAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows)
     {
         var catalogIds = rows.Select(x => x.Product.CatalogId).Where(x => !string.IsNullOrEmpty(x)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
@@ -177,7 +167,6 @@ public class ProductSaveTools(
         return reach.DescribeProductStoresAsync(user, catalogIds, view);
     }
 
-    // "3 rows refused: approval saves the others.", then each refused row with its reasons.
     protected virtual void AddRefusedWarnings(ProductSavePreview preview, IList<ProductSetupRow> refused)
     {
         if (refused.Count == 0)
@@ -194,7 +183,6 @@ public class ProductSaveTools(
         preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
     }
 
-    // What the parts found worth a warning, once each: up to 30, else the first 20 and how many others.
     protected virtual void AddPartWarnings(ProductSavePreview preview, IList<ProductSetupRow> saved)
     {
         var warnings = saved.SelectMany(x => x.Plans.Values.SelectMany(p => p.Warnings)).Distinct().ToList();
@@ -207,7 +195,7 @@ public class ProductSaveTools(
         }
     }
 
-    // The name of an updated product before the change: its row may rename it.
+    // The row may have renamed the product's copy already.
     protected static string GetNameBefore(ProductSetupRow row)
     {
         var rename = row.Plans.TryGetValue(CatalogProductSetupPart.PartName, out var plan) ? plan.Changes.FirstOrDefault(x => x.Field == "name") : null;
@@ -215,8 +203,6 @@ public class ProductSaveTools(
         return rename != null ? rename.From as string : row.Product.Name;
     }
 
-    // "created: Basecamp Jacket 004", or "updated: name, gtin, price.USD.list and 29 more": what the row does to the product,
-    // its first changed fields named and the others counted (JoinShortened with MaxFieldsNamed).
     protected static string GetAfter(ProductSetupRow row)
     {
         if (row.IsNewProduct)
@@ -229,8 +215,7 @@ public class ProductSaveTools(
         return $"updated: {fields.JoinShortened(MaxFieldsNamed)}";
     }
 
-    // The field changes of an example, by McpShorteningExtensions' list rule, with long texts cut: a change records them
-    // whole.
+    // Long texts cut here: a change records them whole.
     protected static ProductRowChanges CreateChanges(ProductSetupRow row)
     {
         var all = row.Plans.Values.SelectMany(x => x.Changes).ToList();
@@ -255,7 +240,6 @@ public class ProductSaveTools(
         return shortened;
     }
 
-    // "Creates 300 products. By category: Clothing > Jackets 84, Camping > Tents 24. Unchanged: 2 rows."
     protected static string GetSummary(ProductSavePreview preview, string categories)
     {
         var parts = new List<string>();

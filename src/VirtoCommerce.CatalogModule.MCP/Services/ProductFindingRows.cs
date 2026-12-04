@@ -13,11 +13,10 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The findings of the product check as the tools return them, per product: the ones the user may read as rows, and a note
-// per part for the others, which still decide whether the product can be bought, so every user gets the same answer.
+// Findings the user may not read become a note per part, and still decide whether the product can be bought, so every
+// user gets the same answer.
 public class ProductFindingRows(IProductSetupService setupService, CatalogAccess access)
 {
-    // A product's findings, split by what the user may read: rows most severe first, and the notes of the hidden ones.
     public virtual async Task<(IList<ProductFinding> Rows, IList<string> NotShown)> CreateAsync(ClaimsPrincipal user, CatalogProduct product,
         IEnumerable<McpFinding> findings, string backOfficeLink)
     {
@@ -55,7 +54,6 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
         return (rows, notShown);
     }
 
-    // Whether the product can be bought, from every finding, shown or not.
     public virtual bool CanBeBought(CatalogProduct product, IEnumerable<McpFinding> findings)
     {
         return !findings.Any(x => x.ObjectId.EqualsIgnoreCase(product.Id) && setupService.BlocksSale(x));
@@ -65,7 +63,6 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
     {
         ArgumentNullException.ThrowIfNull(finding);
 
-        // Every field of the part's finding, in a row created through AbstractTypeFactory.
         var row = finding.CopyAs<ProductFinding>();
         row.Sku = product.Code;
         row.BlocksSale = setupService.BlocksSale(finding);
@@ -74,8 +71,6 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
         return row;
     }
 
-    // The part's fix, then the tool that fixes it when there is one, then the back-office screen with its link
-    // (McpFinding.GetFix, which leaves the tool out of a finding only a person can fix).
     protected virtual string GetFix(McpFinding finding, string backOfficeLink)
     {
         var tool = GetTool(finding);
@@ -83,7 +78,6 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
         return finding.GetFix(string.IsNullOrEmpty(tool) ? null : $"Tool: {tool}.", backOfficeLink);
     }
 
-    // The tool that fixes a finding, or null when only the back office does.
     protected virtual string GetTool(McpFinding finding)
     {
         if (!finding.Category.EqualsIgnoreCase(CatalogProductSetupPart.PartName))
@@ -98,7 +92,6 @@ public class ProductFindingRows(IProductSetupService setupService, CatalogAccess
         };
     }
 
-    // "Price: 2 findings not shown, 1 blocking the sale (needs pricing:read)".
     protected virtual string GetNotShownNote(IProductSetupPart part, IList<McpFinding> findings)
     {
         var count = findings.Count == 1 ? "1 finding" : $"{findings.Count} findings";

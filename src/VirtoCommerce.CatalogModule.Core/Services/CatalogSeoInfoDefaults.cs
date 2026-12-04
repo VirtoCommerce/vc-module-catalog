@@ -6,10 +6,8 @@ using VirtoCommerce.Seo.Core.Models;
 
 namespace VirtoCommerce.CatalogModule.Core.Services;
 
-// The SEO records of catalogs, categories and products that have none, and what the products API does to a product
-// before saving it. Catalogs get theirs here in the catalogs API, the store setup, the catalog manager tools and the JSON
-// import; categories in the categories API and the catalog manager tools; products in the products API and the product
-// setup. The JSON import gives a category its record itself, and a product none. A solution changes it with
+// The default SEO records of catalogs, categories and products (the JSON import gives a category its own record and a
+// product none), and the products API's preparation of a product. A solution changes it with
 // AbstractTypeFactory<CatalogSeoInfoDefaults>.OverrideType.
 public class CatalogSeoInfoDefaults
 {
@@ -28,8 +26,6 @@ public class CatalogSeoInfoDefaults
         catalog.SeoInfos = [seoInfo];
     }
 
-    // A product without an SEO record gets one in its catalog's default language: the slug of its name. A name that gives
-    // no slug gives no record.
     public virtual void EnsureSeoInfo(CatalogProduct product, Catalog catalog)
     {
         if (!product.SeoInfos.IsNullOrEmpty())
@@ -50,8 +46,6 @@ public class CatalogSeoInfoDefaults
         product.SeoInfos = [seoInfo];
     }
 
-    // A category without an SEO record gets one in its catalog's default language: the slug of its name, and its name as
-    // the page title, cut to the longest title the catalog takes. A name that gives no slug gives no record.
     public virtual void EnsureSeoInfo(Category category, Catalog catalog)
     {
         if (!category.SeoInfos.IsNullOrEmpty())
@@ -73,8 +67,7 @@ public class CatalogSeoInfoDefaults
         category.SeoInfos = [seoInfo];
     }
 
-    // What the products API does to a product before saving it: trims its name, and gives a new product without an SEO
-    // record a default one. catalog: the product's catalog, or null when it was not found.
+    // What the products API does to a product before saving it; catalog is null when it was not found.
     public virtual void PrepareProduct(CatalogProduct product, Catalog catalog, bool isNew)
     {
         if (!product.Name.IsNullOrEmpty())
@@ -88,7 +81,6 @@ public class CatalogSeoInfoDefaults
         }
     }
 
-    // The slug of a product's default SEO record: the slug of its name.
     protected virtual string GetSlug(CatalogProduct product)
     {
         return (product.Name ?? string.Empty).GenerateSlug();

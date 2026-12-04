@@ -15,11 +15,8 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The products that delete_products, take_products_off_sale and put_products_on_sale name, resolved and planned for a
-// user in a store. Each name is a SKU of the catalogs the user may read, or a product id when two catalogs hold the SKU,
-// and the action's permission is checked on the product's own catalog. The plan is the flags the action sets, with the
-// check of the product as it would be on sale, or the variations a deletion takes. A product that cannot be resolved or
-// planned is refused with the reason; the others go on.
+// A name is a SKU of the catalogs the user may read, or a product id when two catalogs hold the SKU; the action's
+// permission is checked on each product's own catalog, and a refused product does not stop the others.
 public class ProductActionPlanner(
     CatalogAccess access,
     StoreProducts storeProducts,
@@ -27,16 +24,12 @@ public class ProductActionPlanner(
     IProductSetupService setupService,
     ProductVariations variations)
 {
-    // The SKUs one product search looks up.
     public const int SkuBatchSize = 500;
 
-    // What a deletion's dry run reads of a product: its catalog, and its outlines, by which the preview counts the products
-    // by category. The approved run and the job read the catalog only.
+    // A deletion's dry run reads the outlines too, by which the preview counts the products by category.
     public const string DeleteResponseGroup = $"{nameof(ItemResponseGroup.ItemInfo)},{nameof(ItemResponseGroup.Outlines)}";
 
-    // The products of the names, each row at its place in the call (from 1): the product as found, with its catalog, or the
-    // reason it is refused; the plan reads each product again. isApprovedRun: the answer is kept for the requester, so a
-    // refusal names no catalog the call does not name.
+    // isApprovedRun: the answer is kept for the requester, so a refusal names no catalog the call does not name.
     public virtual async Task<IList<ProductSetupRow>> ResolveAsync(ClaimsPrincipal user, CatalogStoreView view, string action, IList<string> names,
         bool isApprovedRun)
     {
@@ -68,11 +61,8 @@ public class ProductActionPlanner(
         return rows;
     }
 
-    // The rows of an approved change that another user requested, as ResolveAsync resolved them for the user who runs it,
-    // the approver: the names are resolved for the requester too, in the requester's view of the store, so a product is
-    // changed only when both may work on it. A row refused for the requester, or whose name the requester resolves to
-    // another product, is the requester's row, refused with the requester's reasons as the requester's dry run gives them:
-    // they name nothing the requester may not see.
+    // A product changes only when both may work on it: a row refused for the requester, or resolved to another product,
+    // takes the requester's refusal, which names nothing the requester may not see.
     public virtual async Task<IList<ProductSetupRow>> RefuseForRequesterAsync(ClaimsPrincipal requester, CatalogStoreView requesterView, string action,
         IList<string> names, IList<ProductSetupRow> rows)
     {
@@ -81,7 +71,6 @@ public class ProductActionPlanner(
         return rows.Select((row, i) => MergeRequesterRow(row, requesterRows[i])).ToList();
     }
 
-    // The row both may work on: the user's, or the requester's when the requester's is refused or names another product.
     protected virtual ProductSetupRow MergeRequesterRow(ProductSetupRow row, ProductSetupRow requesterRow)
     {
         if (!row.IsRefused && !requesterRow.IsRefused && !IsSameProduct(row, requesterRow))
@@ -92,15 +81,11 @@ public class ProductActionPlanner(
         return requesterRow.IsRefused ? requesterRow : row;
     }
 
-    // The same product, by its id.
     protected virtual bool IsSameProduct(ProductSetupRow row, ProductSetupRow requesterRow)
     {
         return row.Product.Id.EqualsIgnoreCase(requesterRow.Product.Id);
     }
 
-    // The action's plan of the rows that are not refused, on their products as they are now: the flags it sets on them
-    // (copies), the check of a product as it would be on sale, and the variations of the products that the call does not
-    // name.
     public virtual async Task<ProductActionPlan> PlanAsync(ClaimsPrincipal user, CatalogStoreView view, string action, string mode,
         IList<ProductSetupRow> rows, bool isApprovedRun)
     {
@@ -135,7 +120,7 @@ public class ProductActionPlanner(
         return plan;
     }
 
-    // The products of the rows as they are now, read with what the action needs; one deleted since it was found is refused.
+    // Read again as they are now; a product deleted since it was found is refused.
     protected virtual async Task LoadAsync(string action, IList<ProductSetupRow> rows, bool isApprovedRun)
     {
         var resolved = rows.Where(x => !x.IsRefused).ToList();
@@ -160,8 +145,7 @@ public class ProductActionPlanner(
         }
     }
 
-    // What the action reads of a product: a deletion its catalog, and in the dry run its outlines (DeleteResponseGroup); a
-    // change of state saves the product, and the check reads what the storefront shows.
+    // A change of state saves the product and checks it as the storefront shows it, so it reads more than a deletion.
     protected virtual string GetResponseGroup(string action, bool isApprovedRun)
     {
         if (action == ProductActions.Delete)
@@ -192,8 +176,7 @@ public class ProductActionPlanner(
         return row;
     }
 
-    // The products of the names by SKU in the catalogs the user may read, one search per 500 SKUs; then the names no SKU
-    // matched, as product ids, kept when the product's catalog is one of those.
+    // By SKU first; a name no SKU matched is taken as a product id, kept only in a catalog the user may read.
     protected virtual async Task<(IDictionary<string, IList<CatalogProduct>> BySku, IDictionary<string, CatalogProduct> ById)> FindAsync(
         ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows, string responseGroup)
     {
@@ -272,7 +255,6 @@ public class ProductActionPlanner(
         }
     }
 
-    // The flags the action sets on the product, a copy; a deletion only says so.
     protected virtual void PlanRow(string action, string mode, CatalogProduct product, McpSetupPartPlan plan)
     {
         switch (action)
@@ -297,10 +279,8 @@ public class ProductActionPlanner(
         }
     }
 
-    // A product goes on sale only when nothing else keeps it from being bought: the check runs on the product as the plan
-    // leaves it, active and buyable. It checks the products a batch at a time, as the job does: the check reads them in the
-    // search index in one request, and a search provider returns at most so many documents a request (Azure AI Search and
-    // Algolia 1,000).
+    // On the product as the plan leaves it, a batch at a time as the job does: the check reads the index in one
+    // request, and a provider returns at most so many documents a request (Azure AI Search and Algolia 1,000).
     protected virtual async Task CheckSaleAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows, bool isApprovedRun)
     {
         if (rows.Count == 0)
@@ -330,8 +310,8 @@ public class ProductActionPlanner(
         }
     }
 
-    // Catalog's findings by title, as the user found the product; another part's by title only in a dry run and when the
-    // user may read the part, else counted: an approved run's answer is kept for the requester.
+    // Another part's findings by title only in a dry run and when the user may read the part, else counted: an approved
+    // run's answer is kept for the requester.
     protected virtual async Task<IList<string>> GetReasonsAsync(ClaimsPrincipal user, CatalogProduct product, IList<McpFinding> blocking, bool isApprovedRun)
     {
         var parts = setupService.GetParts();
@@ -354,8 +334,7 @@ public class ProductActionPlanner(
         return reasons;
     }
 
-    // A part's findings counted, not named: "Prices: 2 findings keep it from being bought", with the permission that reads
-    // them, except in an approved run. part: null when no installed part has the findings' name.
+    // part: null when no installed part has the findings' name.
     protected virtual string CountReasons(IProductSetupPart part, string partName, int count, bool isApprovedRun)
     {
         var keep = count == 1 ? "1 finding keeps" : $"{count} findings keep";

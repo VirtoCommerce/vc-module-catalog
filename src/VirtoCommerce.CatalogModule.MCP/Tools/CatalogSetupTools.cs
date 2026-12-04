@@ -23,10 +23,7 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// A catalog's categories, properties and links: a physical catalog's tree set up in one call and changed afterwards, and a
-// virtual catalog created from links and changed afterwards (CatalogSetupTools.Virtual.cs). Each takes the catalog by its
-// id, as a catalog may be shared by several stores, and waits for approval; the preview says how many stores the change
-// reaches.
+// The tools take the catalog by its id, as several stores may share a catalog.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 public partial class CatalogSetupTools(
@@ -41,8 +38,7 @@ public partial class CatalogSetupTools(
     ICatalogSearchService catalogSearchService,
     ISettingsManager settingsManager)
 {
-    // The most categories and properties of one setup_catalog call, and changes of one apply_catalog_changes call: an
-    // approved change runs within one request. The tools' descriptions name the same numbers; a test keeps them equal.
+    // An approved change runs within one request; the tools' descriptions name the same numbers, and a test checks it.
     public const int MaxCategories = 100;
     public const int MaxProperties = 50;
     public const int MaxChanges = 100;
@@ -50,13 +46,11 @@ public partial class CatalogSetupTools(
     // The most applied changes a partial failure names.
     public const int MaxNamedChanges = 10;
 
-    // The actions of the previews and answers.
     public const string SetupAction = "setup";
     public const string ApplyAction = "apply";
     public const string CreateVirtualAction = "create";
     public const string ApplyVirtualAction = "apply_virtual";
 
-    // The operations each changes tool takes.
     public static readonly IReadOnlyList<string> PhysicalOperations =
     [
         CatalogChangeOperations.AddCategory, CatalogChangeOperations.RenameCategory, CatalogChangeOperations.MoveCategory,
@@ -129,7 +123,7 @@ public partial class CatalogSetupTools(
         return await RunAsync(user, ApplyAction, plan, dryRun);
     }
 
-    // A physical catalog whose categories the user may read; one the user may not read is answered as an unknown one.
+    // One the user may not read is answered as an unknown one.
     protected virtual async Task<Catalog> GetPhysicalCatalogAsync(ClaimsPrincipal user, string catalogId)
     {
         var catalog = await access.GetReadableCatalogAsync(user, catalogId);
@@ -145,8 +139,8 @@ public partial class CatalogSetupTools(
         return catalog;
     }
 
-    // The plan comes first, in the approved change too: the permissions it needs are checked before it is shown, refused or
-    // applied. The requester's dry run is repeated at approval, and the approved run checks them again for the approver.
+    // The permissions the plan needs are checked before it is shown, refused or applied; the approved run checks them
+    // again for the approver.
     protected virtual async Task<CatalogChangePreview> RunAsync(ClaimsPrincipal user, string action, CatalogChangePlan plan, bool dryRun)
     {
         if (plan.Errors.Count > 0)
@@ -156,8 +150,7 @@ public partial class CatalogSetupTools(
 
         await EnsurePermissionsAsync(user, plan);
 
-        // The stores the change reaches, read before it: removing a category linked into a virtual catalog takes it out of
-        // the stores of that catalog too.
+        // Read first: removing a category linked into a virtual catalog takes it out of that catalog's stores too.
         var storesByCatalog = await reach.GetStoresByCatalogAsync();
 
         if (!dryRun)
@@ -173,7 +166,6 @@ public partial class CatalogSetupTools(
         return await CreatePreviewAsync(user, action, plan, storesByCatalog, dryRun);
     }
 
-    // Each permission a planned change needs, on its object, through the catalog handler; every refusal at once.
     protected virtual async Task EnsurePermissionsAsync(ClaimsPrincipal user, CatalogChangePlan plan)
     {
         var refusals = new List<string>();
@@ -252,8 +244,6 @@ public partial class CatalogSetupTools(
         return result;
     }
 
-    // The change at index: an object with one key, an operation the tool takes, whose value is that operation's fields;
-    // null when it cannot be read, with the error.
     protected virtual CatalogChangeRequest ReadChange(JsonElement json, int index, IReadOnlyList<string> operations, IList<string> errors)
     {
         var path = $"changes[{index}]";
@@ -291,7 +281,6 @@ public partial class CatalogSetupTools(
         return change;
     }
 
-    // The type of an operation's fields; null for a name that is no operation.
     protected virtual Type GetPayloadType(string operation)
     {
         return operation switch
@@ -314,8 +303,6 @@ public partial class CatalogSetupTools(
         return (T)Read(json, typeof(T), path, errors);
     }
 
-    // One input object, read with McpSerialization.StrictOptions; a field it does not have, or a value of the wrong kind, is
-    // an error with its path.
     protected virtual object Read(JsonElement json, Type type, string path, IList<string> errors)
     {
         if (json.ValueKind != JsonValueKind.Object)
@@ -339,8 +326,6 @@ public partial class CatalogSetupTools(
         }
     }
 
-    // Each element read with Read<T> at its path, "categories[0]" and on; an element that cannot be read adds its error and
-    // is left out.
     private List<T> ReadEach<T>(List<JsonElement> elements, string path, IList<string> errors)
         where T : class
     {
@@ -380,7 +365,6 @@ public partial class CatalogSetupTools(
         return (categoryCount, propertyCount);
     }
 
-    // A refusal names every error, then the Catalog screen, where a person can also make the change.
     protected virtual async Task<McpException> CreateRefusalAsync(IEnumerable<string> errors)
     {
         var link = await links.GetCatalogLinkAsync();
@@ -406,8 +390,7 @@ public partial class CatalogSetupTools(
             preview.Changes.Add(row);
         }
 
-        // Every store that sells from the catalog sees the change: the readable ones are named; the approved run's answer is
-        // kept for the requester, so it counts them only.
+        // The approved run's answer is kept for the requester, so it counts the stores only.
         var storeCount = storesByCatalog.TryGetValue(catalog.Id, out var stores) ? stores.Count : 0;
         preview.SoldBy = plan.Draft.IsApprovedRun ? CountStores(storeCount) : reach.Describe(user, storesByCatalog, catalog.Id);
         AddWarnings(preview, action, plan, storeCount);
@@ -422,8 +405,6 @@ public partial class CatalogSetupTools(
         return preview;
     }
 
-    // The preview's warnings: the stores the change reaches, the plan's own warnings, and that several changes are not one
-    // transaction.
     protected virtual void AddWarnings(CatalogChangePreview preview, string action, CatalogChangePlan plan, int storeCount)
     {
         if (storeCount > 0)
@@ -444,7 +425,6 @@ public partial class CatalogSetupTools(
         }
     }
 
-    // "Adds 3 categories and 5 properties; removes 1 category. Already there, left as they are: 2 categories."
     protected virtual string GetSummary(CatalogChangePlan plan)
     {
         var counts = new List<(string Verb, string Things)>
@@ -482,7 +462,6 @@ public partial class CatalogSetupTools(
         return CountThings(plan.Changes.Count(x => x.Operation == operation), one, many);
     }
 
-    // "1 category", "3 categories"; null for none.
     protected virtual string CountThings(int count, string one, string many)
     {
         return count switch
@@ -512,7 +491,6 @@ public partial class CatalogSetupTools(
             $"{notApplied} Nothing was rolled back.{repeat} {show} shows the catalog as it is now.";
     }
 
-    // The applied changes by their labels, the first MaxNamedChanges named and the rest counted; "nothing" for none.
     protected virtual string DescribeApplied(CatalogChangeApplyResult result)
     {
         if (result.Applied.Count == 0)
@@ -525,7 +503,6 @@ public partial class CatalogSetupTools(
         return string.Join("; ", result.Applied.Take(MaxNamedChanges).Select(x => x.Label)) + more;
     }
 
-    // " Not applied: 3 changes after it."; empty when the failed change was the last.
     protected virtual string DescribeNotApplied(CatalogChangeApplyResult result)
     {
         if (result.NotApplied.Count == 0)
@@ -538,7 +515,6 @@ public partial class CatalogSetupTools(
         return $" Not applied: {result.NotApplied.Count} {changes} after it.";
     }
 
-    // What follows an applied change: a new virtual catalog is given to a store with store setup, which this tool never does.
     protected virtual string GetAppliedNextStep(string action, Catalog catalog)
     {
         return action switch

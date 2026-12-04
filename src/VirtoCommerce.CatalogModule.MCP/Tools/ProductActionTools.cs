@@ -23,10 +23,7 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// Products of a store deleted, taken off sale or put on sale, each named by its SKU: always as a background job after
-// approval, as a call may name thousands. The dry run resolves and plans every product; the approved run plans them again
-// as the approver, and as the requester when another user approved the change, and queues the job, which works through
-// them in batches and records what it did.
+// Always a background job after approval, as a call may name thousands of products.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 public class ProductActionTools(
@@ -121,7 +118,6 @@ public class ProductActionTools(
         var plan = await planner.PlanAsync(user, view, action, mode, rows, isApprovedRun: !dryRun);
         EnsureChanges(rows);
 
-        // The dry run answers with the preview, which the submitted change keeps; the approved run with the job handle alone.
         if (dryRun)
         {
             return await CreatePreviewAsync(user, view, action, mode, plan);
@@ -130,13 +126,12 @@ public class ProductActionTools(
         var payload = CreatePayload<ProductActionJobPayload>(context, view, requesterId);
         payload.Action = action;
         payload.Mode = mode;
-        // The approved change keeps the names; a call without a change carries them in the job itself.
         payload.Skus = payload.PendingChangeId == null ? skus : null;
 
         return await EnqueueAsync<ProductActionJob>(context, payload, GetTitle(action, mode, skus.Length, view.Store.Name), skus.Length);
     }
 
-    // The arguments, checked after the store and before any product is read; the mode in lower case.
+    // Checked after the store and before any product is read; returns the mode in lower case.
     protected virtual string CheckArguments(string action, string mode, string[] skus, int? expectedCount)
     {
         if (action == ProductActions.TakeOffSale)
@@ -176,9 +171,7 @@ public class ProductActionTools(
         return $"Nothing to change: {ProductRowTexts.CountProducts(refused.Count)} refused{others}. {named}{more}";
     }
 
-    // The dry run's preview: what approval would change, as the requester may read it. The Agent approvals screen draws its
-    // warnings and its table: the summary with the products by category comes first, the table shows examples of the
-    // changed products, and the refused products follow with their reasons.
+    // The approvals screen draws the warnings in order: the summary with the products by category comes first.
     protected virtual async Task<ProductActionPreview> CreatePreviewAsync(ClaimsPrincipal user, CatalogStoreView view, string action, string mode,
         ProductActionPlan plan)
     {
@@ -223,8 +216,6 @@ public class ProductActionTools(
         return preview;
     }
 
-    // The refused products, each with its reasons: the first ones named when there are many, as the job's result counts and
-    // lists them all.
     protected virtual void AddRefusedWarnings(ProductActionPreview preview, IList<ProductSetupRow> refused, bool isDelete)
     {
         if (refused.Count == 0)
@@ -241,7 +232,7 @@ public class ProductActionTools(
         preview.Warnings.AddRange(shown.Select(ProductRowTexts.GetRefusalText));
     }
 
-    // The changed products whose variations the call does not name: those keep their own state.
+    // Variations the call does not name keep their own state.
     protected virtual string GetVariationsWarning(string action, ProductActionPlan plan, IList<ProductSetupRow> changed)
     {
         var withVariations = changed.Where(x => GetVariationCount(plan, x) > 0).ToList();
@@ -257,7 +248,6 @@ public class ProductActionTools(
             "too (get_product lists them).";
     }
 
-    // "Deletes 165 products and their 135 variations. By category: Clothing > Jackets 84, Camping > Tents 24."
     protected virtual string GetSummary(string action, string mode, ProductActionPreview preview, string categories)
     {
         var count = ProductRowTexts.CountProducts(preview.DeleteCount ?? preview.ChangeCount ?? 0);
@@ -297,7 +287,6 @@ public class ProductActionTools(
         };
     }
 
-    // What happens to an example: "deleted, with 3 variations", "hidden", "not buyable" or "on sale".
     protected virtual string GetAfter(string action, string mode, ProductActionPlan plan, ProductSetupRow row)
     {
         var variationCount = GetVariationCount(plan, row);

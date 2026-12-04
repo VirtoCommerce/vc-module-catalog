@@ -2,9 +2,7 @@ using System.Collections.Generic;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// What the job of delete_products, take_products_off_sale or put_products_on_sale needs: the approved change, whose
-// arguments name the products, so they are kept once, the store and the users (ProductJobPayload); the action and the
-// way off sale (ProductActions). The products only when the tool ran without a change, as a test calls it.
+// Skus only when the tool ran without a change, as a test calls it: an approved change keeps them.
 public class ProductActionJobPayload : ProductJobPayload
 {
     public string Action { get; set; }

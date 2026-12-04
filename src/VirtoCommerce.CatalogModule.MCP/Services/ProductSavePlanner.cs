@@ -10,12 +10,10 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The plan of product rows for a user in a store, as save_products and its job make it: the rows read, resolved for the
-// user, planned by every part, and checked for the permissions the other parts' plans name.
 public class ProductSavePlanner(ProductRowReader reader, ProductRowResolver resolver, IProductSetupService setupService, CatalogAccess access)
 {
-    // refusedSkus: SKUs of rows refused before, by an earlier batch of the same call, whose variations are refused too.
-    // numbers: the rows' places in the call, when the products are a batch of it.
+    // refusedSkus: rows an earlier batch of the call refused, whose variations are refused too; numbers: the rows'
+    // places in the call, for a batch.
     public virtual async Task<IList<ProductSetupRow>> PlanAsync(ClaimsPrincipal user, CatalogStoreView view, IList<JsonElement> products,
         bool isApprovedRun, IDictionary<string, int> refusedSkus = null, IList<int> numbers = null)
     {
@@ -40,11 +38,8 @@ public class ProductSavePlanner(ProductRowReader reader, ProductRowResolver reso
         return rows;
     }
 
-    // The rows of an approved change that another user requested, as PlanAsync planned them for the user who runs it, the
-    // approver: the rows are planned for the requester too, in the requester's view of the store, so a row is saved only
-    // when both may save it. A row refused for the requester, or whose SKU the requester resolves to another product, is
-    // the requester's row, refused with the requester's reasons as the requester's dry run gives them: they name nothing
-    // the requester may not see. The variations of a row refused so are refused too.
+    // A row is saved only when both may save it: one refused for the requester, or resolved to another product, takes
+    // the requester's refusal, which names nothing the requester may not see; its variations are refused too.
     public virtual async Task<IList<ProductSetupRow>> RefuseForRequesterAsync(ClaimsPrincipal requester, CatalogStoreView requesterView,
         IList<JsonElement> products, IList<ProductSetupRow> rows, IDictionary<string, int> refusedSkus = null, IList<int> numbers = null)
     {
@@ -55,7 +50,6 @@ public class ProductSavePlanner(ProductRowReader reader, ProductRowResolver reso
         return result;
     }
 
-    // The row both may save: the user's, or the requester's when the requester's is refused or names another product.
     protected virtual ProductSetupRow MergeRequesterRow(ProductSetupRow row, ProductSetupRow requesterRow)
     {
         if (!row.IsRefused && !requesterRow.IsRefused && !IsSameProduct(row, requesterRow))
@@ -66,8 +60,7 @@ public class ProductSavePlanner(ProductRowReader reader, ProductRowResolver reso
         return requesterRow.IsRefused ? requesterRow : row;
     }
 
-    // The same product: an existing one by its id, a new one in the same catalog, as the permissions to save it are the
-    // catalog's.
+    // A new product matches by its catalog, as the permissions to save it are the catalog's.
     protected virtual bool IsSameProduct(ProductSetupRow row, ProductSetupRow requesterRow)
     {
         if (row.IsNewProduct != requesterRow.IsNewProduct)
@@ -80,8 +73,7 @@ public class ProductSavePlanner(ProductRowReader reader, ProductRowResolver reso
             : row.Product.Id.EqualsIgnoreCase(requesterRow.Product.Id);
     }
 
-    // The permissions another part's plan names (or its module's create or update permission), each granted globally: those
-    // modules cannot limit their permissions. Catalog's own permission is checked per catalog by the resolver.
+    // Global grants only, as those modules cannot limit their permissions; Catalog's own is checked by the resolver.
     protected virtual void CheckPartPermissions(ClaimsPrincipal user, IList<ProductSetupRow> rows, bool isApprovedRun)
     {
         var parts = setupService.GetParts().ToDictionary(x => x.Name, System.StringComparer.OrdinalIgnoreCase);

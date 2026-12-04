@@ -4,7 +4,6 @@ using VirtoCommerce.MCP.Core.Models;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// One planned change of a catalog: what the preview shows, the permissions it needs, and what the applier saves.
 public class CatalogPlannedChange
 {
     // The change's place in apply_catalog_changes, from 1; 0 for setup_catalog.
@@ -13,8 +12,7 @@ public class CatalogPlannedChange
     // One of CatalogChangeOperations.
     public string Operation { get; set; }
 
-    // The category it adds, renames, moves or removes; for a property, the category that owns it, or the root; for a link,
-    // the own category of the virtual catalog it goes into or out of, or the root.
+    // For a property, the category that owns it or the root; for a link, the own category it goes into or out of.
     public CatalogDraftCategory Category { get; set; }
 
     // create_catalog: the new catalog; add_link and remove_link: the virtual catalog of the link.
@@ -39,21 +37,17 @@ public class CatalogPlannedChange
     // change_property: the property's own fields change (display name, required), so the property is saved.
     public bool PropertyChanged { get; set; }
 
-    // Dictionary values the change adds or removes.
     public IList<PropertyDictionaryItem> AddedValues { get; set; } = [];
 
     public IList<PropertyDictionaryItem> RemovedValues { get; set; } = [];
 
-    // remove_category: what the removal deletes.
     public CategoryRemovalLoss Loss { get; set; }
 
     public IList<CatalogPermissionNeed> Permissions { get; set; } = [];
 
-    // The rows of the preview.
     public IList<McpFieldChange> Changes { get; set; } = [];
 
     public IList<string> Warnings { get; set; } = [];
 
-    // How answers name the change: "change 3 (remove_category 'Printers > Old')", or "category 'Printers > Laser'".
     public string Label { get; set; }
 }

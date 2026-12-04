@@ -5,15 +5,12 @@ using VirtoCommerce.CatalogModule.Core.Model;
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 
-// The values of a dictionary property, as a product row names one: by its alias, else by one of its localized values,
-// ignoring case; of several values that match, the first in the dictionary's order. Loaded once for a plan, so each row's
-// value is found without reading the whole dictionary again.
+// By alias, else by a localized value, ignoring case; of several matches, the first in the dictionary's order.
 public class PropertyDictionaryValues
 {
     private readonly Dictionary<string, PropertyDictionaryItem> _byAlias = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PropertyDictionaryItem> _byLocalizedValue = new(StringComparer.OrdinalIgnoreCase);
 
-    // The values in the dictionary's order.
     public IList<PropertyDictionaryItem> Items { get; private set; } = [];
 
     public virtual PropertyDictionaryValues Load(IList<PropertyDictionaryItem> items)
@@ -40,7 +37,6 @@ public class PropertyDictionaryValues
         return this;
     }
 
-    // The value a row's text names; null when none does.
     public virtual PropertyDictionaryItem Find(string text)
     {
         if (text == null)

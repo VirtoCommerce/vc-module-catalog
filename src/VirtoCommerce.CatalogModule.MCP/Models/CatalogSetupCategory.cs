@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// A category of setup_catalog's tree, matched by name under its parent: { name, properties?, children? }.
+// A category of setup_catalog's tree, matched by name under its parent.
 public class CatalogSetupCategory
 {
     public string Name { get; set; }

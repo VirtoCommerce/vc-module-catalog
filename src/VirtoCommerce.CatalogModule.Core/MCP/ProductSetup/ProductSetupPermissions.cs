@@ -6,8 +6,6 @@ namespace VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 
 public static class ProductSetupPermissions
 {
-    // The scope type that limits Catalog's permissions to catalogs: the catalog authorization handler checks it on each
-    // product's own catalog.
     public const string CatalogScopeType = "SelectedCatalogScope";
 
     // Catalog's product permissions, as the products API checks them.

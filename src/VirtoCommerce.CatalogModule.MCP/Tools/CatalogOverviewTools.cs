@@ -25,8 +25,6 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// Where a catalog manager starts: the stores, the catalogs they sell from, and exact figures of their products in the
-// search index.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 [McpPermission(CatalogPermissions.Read, StorePermissions.Read)]
@@ -89,7 +87,6 @@ public class CatalogOverviewTools(
         };
     }
 
-    // The stores the user may read, ordered by name: every store with a global grant, the granted ones otherwise.
     protected virtual async Task<(IList<Store> Stores, int TotalCount)> SearchReadableStoresAsync(ClaimsPrincipal user, McpPaging paging)
     {
         var grant = user.GetMcpPermissionGrant(StorePermissions.Read);
@@ -119,7 +116,6 @@ public class CatalogOverviewTools(
         return (result.Results, result.TotalCount);
     }
 
-    // storeCatalogs: the store's catalogs as the call worked them out; null when it did not.
     protected virtual async Task<object> GetStoreRowAsync(ClaimsPrincipal user, Store store, IDictionary<string, IList<Store>> storesByCatalog,
         StoreCatalogs storeCatalogs)
     {
@@ -155,7 +151,6 @@ public class CatalogOverviewTools(
         };
     }
 
-    // The store's products in the search index, each figure one count. Left out when it would not be exact.
     protected virtual async Task<object> GetFiguresAsync(CatalogStoreView view)
     {
         if (!view.IndexFiguresExact)

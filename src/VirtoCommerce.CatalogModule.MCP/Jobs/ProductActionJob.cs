@@ -18,14 +18,8 @@ using VirtoCommerce.Platform.Core.Jobs;
 
 namespace VirtoCommerce.CatalogModule.MCP.Jobs;
 
-// The job of an approved delete_products, take_products_off_sale or put_products_on_sale. It reads the products the
-// approved change names, so they are kept once, and resolves them all as the approver, and as the requester when another
-// user approved the change, so it changes only what both may change. Then it works through them in batches of 100: each
-// batch is read again and planned on the data of that moment, then saved or deleted. A deletion takes the named
-// variations first, so a variation named with its product is counted once, and it names every variation it deletes, so
-// their prices, stock and search index documents go too. A batch that fails counts its products as failed and the next
-// one goes on: the same call sent again finishes the job. The result counts the refused and failed products and lists
-// them by their places in the call; get_job_status shows a long list shortened, its first 20 with the count.
+// Resolves the products as the approver, and as the requester when another user approved the change, so it changes
+// only what both may change. Each batch is planned again on current data; a failed batch does not stop the next.
 public class ProductActionJob(
     IMcpPendingChangeService pendingChangeService,
     IMcpUserPrincipalFactory principals,
@@ -81,7 +75,6 @@ public class ProductActionJob(
 
         try
         {
-            // The plan reads the batch's products again, as they are now.
             var plan = await planner.PlanAsync(user, view, payload.Action, payload.Mode, batch, isApprovedRun: true);
 
             foreach (var row in batch.Where(x => x.IsRefused))
@@ -114,8 +107,8 @@ public class ProductActionJob(
         }
     }
 
-    // The products with their variations, each named: Pricing, Inventory and the search index take the products that the
-    // deletion's event names, while the database deletes the variations of a deleted product unnamed.
+    // Each variation named too: Pricing, Inventory and the search index take the products the deletion's event names,
+    // while the database deletes a product's variations unnamed.
     protected virtual async Task DeleteAsync(ProductActionPlan plan, IList<ProductSetupRow> planned, ProductActionResult result)
     {
         if (planned.Count == 0)
@@ -151,7 +144,6 @@ public class ProductActionJob(
             : rows;
     }
 
-    // The names of the approved change, or the names the payload carries when the tool ran without a change.
     protected virtual async Task<IList<string>> GetSkusAsync(ProductActionJobPayload payload)
     {
         return payload.Skus ?? (await GetChangeListAsync(payload.PendingChangeId, "skus", "products the job changes")).Select(x => x.GetString()).ToList();

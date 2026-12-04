@@ -18,9 +18,8 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// Plans setup_catalog and apply_catalog_changes on a draft of the catalog: each change is checked as the save and the back
-// office check it, against the data of the moment and the changes before it, and nothing is saved. A change names the
-// permissions it needs; the tools check them for the user of the call.
+// Checks each change as the save and the back office do, against the changes before it, and saves nothing; a change
+// names the permissions it needs, which the tools check.
 public class CatalogChangePlanner(
     CatalogDraftTree draftTree,
     CatalogAccess access,
@@ -35,12 +34,10 @@ public class CatalogChangePlanner(
     // The longest category code CategoryValidator takes.
     public const int MaxCodeLength = 64;
 
-    // The longest dictionary value and display name the database keeps (PropertyDictionaryItemEntity.Alias,
-    // PropertyDisplayNameEntity.Name).
+    // The database's limit (PropertyDictionaryItemEntity.Alias, PropertyDisplayNameEntity.Name).
     public const int MaxTextLength = 512;
 
-    // The failure of CategoryPropertyNameValidator, the back office's check of a new property's name, for a name that a
-    // property of another type has.
+    // CategoryPropertyNameValidator's failure for a name that a property of another type has.
     public const string NameTypeClash = "global-property-name-type";
 
     protected const string AddedByThisCall = "The property is added by this call: put its whole definition into its add_property.";
@@ -51,8 +48,7 @@ public class CatalogChangePlanner(
         var withProperties = new List<(CatalogDraftCategory Node, CatalogSetupCategory Request)>();
         var level = categories.Select(x => (Parent: draft.Root, Request: x)).ToList();
 
-        // Categories first, level by level: a category is added after its parent, and one level's categories are saved
-        // together.
+        // Level by level: a category is added after its parent, and one level's categories are saved together.
         while (level.Count > 0)
         {
             var next = new List<(CatalogDraftCategory Parent, CatalogSetupCategory Request)>();
@@ -103,8 +99,7 @@ public class CatalogChangePlanner(
         return plan;
     }
 
-    // create_virtual_catalog: the new catalog, then its own categories level by level, then the links into them and into its
-    // root. Nothing is read of the new catalog, which does not exist yet.
+    // Nothing is read of the new catalog, which does not exist yet.
     public virtual async Task<CatalogChangePlan> PlanVirtualCatalogAsync(CatalogDraft draft, IList<VirtualCatalogCategory> categories,
         IList<CatalogLinkRequest> rootLinks)
     {
@@ -169,7 +164,6 @@ public class CatalogChangePlanner(
         };
     }
 
-    // An own category of a new virtual catalog: sibling names stay unique, ignoring case, so a path names one category.
     protected virtual async Task<CatalogDraftCategory> PlanVirtualCategoryAsync(CatalogChangePlan plan, CatalogDraftCategory parent, VirtualCatalogCategory request)
     {
         var name = RequireName(request?.Name, "A category needs a name.");
@@ -187,8 +181,7 @@ public class CatalogChangePlanner(
         return true;
     }
 
-    // A category or product of a physical catalog linked into an own category of the virtual catalog, or into its root: the
-    // link permission on the linked object, as the links API checks it.
+    // The link permission on the linked object, as the links API checks it.
     protected virtual async Task<CatalogPlannedChange> PlanLinkAsync(CatalogChangePlan plan, int number, CatalogDraftCategory into, CatalogLinkRequest request)
     {
         var draft = plan.Draft;
@@ -215,8 +208,7 @@ public class CatalogChangePlanner(
         return change;
     }
 
-    // A link out of an own category of the virtual catalog, or out of its root: the linked object stays where it is. The
-    // delete permission on the linked object, as the links API checks it.
+    // The delete permission on the linked object, as the links API checks it.
     protected virtual async Task<bool> PlanRemoveLinkAsync(CatalogChangePlan plan, int number, RemoveLinkChange request)
     {
         var draft = plan.Draft;
@@ -251,9 +243,8 @@ public class CatalogChangePlanner(
         return true;
     }
 
-    // "category 'Printers > Inkjet' of catalog 'MFD': 12 products". A product count shows only with catalog:products:read on
-    // the linked category's catalog, as every product figure. The approved run's answer is kept for the requester, so it
-    // counts nothing of other catalogs.
+    // A product count shows only with catalog:products:read on the linked category's catalog, and never in the approved
+    // run, whose answer is kept for the requester.
     protected virtual async Task<string> DescribeLinkAsync(CatalogDraft draft, CatalogLinkSource source)
     {
         if (source.Category == null || draft.IsApprovedRun || !await access.IsAllowedAsync(draft.User, source.Category, CatalogPermissions.ProductsRead))
@@ -264,7 +255,6 @@ public class CatalogChangePlanner(
         return $"{source.Label}: {Count(await linkPlanner.CountProductsAsync(source.Category), "product", "products")}";
     }
 
-    // A category of the request: the one of that name under the same parent, or a new one.
     protected virtual async Task<CatalogDraftCategory> PlanSetupCategoryAsync(CatalogChangePlan plan, CatalogDraftCategory parent, CatalogSetupCategory request)
     {
         var name = RequireName(request?.Name, "A category needs a name.");
@@ -297,7 +287,6 @@ public class CatalogChangePlanner(
         return match;
     }
 
-    // A property of the request: left as it is when the category has it or inherits it, else added.
     protected virtual async Task<bool> PlanSetupPropertyAsync(CatalogChangePlan plan, CatalogDraftCategory node, CatalogSetupProperty request)
     {
         var name = RequireName(request?.Name, "A property needs a name.");
@@ -415,7 +404,7 @@ public class CatalogChangePlanner(
 
         var loss = await removalCounter.CountCategoryRemovalAsync(node.Key);
 
-        // A virtual catalog's own categories hold links, not products; products filed there through the API would be deleted.
+        // A virtual catalog's own categories hold links; products filed there through the API would be deleted.
         if (plan.Draft.Catalog.IsVirtual && loss.Products.Values.Concat(loss.Variations.Values).Sum() > 0)
         {
             throw new McpException($"Products are filed under {label} in the virtual catalog itself, which only the API allows: removing it would " +
@@ -439,10 +428,8 @@ public class CatalogChangePlanner(
             change.Permissions.Add(CreateProductsDeleteNeed(plan.Draft, label, catalogId));
         }
 
-        // It also deletes the links into the categories, which remove_link removes only with the delete permission on what a
-        // link links: catalog:categories:delete on the catalog of each category linked in, catalog:products:delete on the
-        // catalog of each product linked in. The category's own delete permission covers its own catalog's categories and
-        // the links out of the categories; a catalog whose products need their delete permission above is not asked again.
+        // The links into them go too, which remove_link removes with the delete permission on what they link. The own
+        // catalog is covered by the category's permission; a catalog asked for its products above is not asked again.
         foreach (var catalogId in loss.LinksIn.Keys.Where(x => !x.EqualsIgnoreCase(plan.Draft.Catalog.Id)))
         {
             change.Permissions.Add(CreateLinkedCategoriesDeleteNeed(plan.Draft, label, catalogId));
@@ -481,8 +468,7 @@ public class CatalogChangePlanner(
         return true;
     }
 
-    // The property's display name and whether it is required, and a dictionary's values. The draft's property changes only
-    // when the whole change is accepted, so a refused change leaves the changes after it as they were sent.
+    // The draft's property changes only when the whole change is accepted, so a refusal leaves later changes as sent.
     protected virtual async Task<bool> PlanChangePropertyAsync(CatalogChangePlan plan, int number, ChangePropertyChange request)
     {
         var (owner, property) = await FindPropertyAsync(plan.Draft, request.Category, request.Property);
@@ -527,7 +513,6 @@ public class CatalogChangePlanner(
         return true;
     }
 
-    // The planned property's display name in the catalog's language, when the one sent differs from it.
     protected virtual void PlanDisplayName(CatalogDraft draft, CatalogPlannedChange change, string label, string displayName)
     {
         var planned = change.Property;
@@ -560,8 +545,8 @@ public class CatalogChangePlanner(
         return true;
     }
 
-    // A new category: as REST's single save prepares one (its SEO record), active as the back office's template makes it,
-    // with a code from its name as the catalog import gives one; checked as the save checks it.
+    // As REST's single save prepares one (SEO record), active as the back office's template makes it, with a code from
+    // its name as the catalog import gives one.
     protected virtual async Task<CatalogDraftCategory> PlanNewCategoryAsync(CatalogChangePlan plan, int number, CatalogDraftCategory parent, string name)
     {
         if (parent.IsLinked)
@@ -588,8 +573,6 @@ public class CatalogChangePlanner(
         return node;
     }
 
-    // A new property of a category or of the catalog, checked as the save (the property validator) and the back office
-    // (the name check) check it, and against the properties the call adds elsewhere.
     protected virtual async Task PlanNewPropertyAsync(CatalogChangePlan plan, int number, CatalogDraftCategory owner, CatalogSetupProperty request)
     {
         if (owner.IsLinked)
@@ -642,7 +625,6 @@ public class CatalogChangePlanner(
         (await draftTree.GetPropertiesAsync(owner)).Add(property);
     }
 
-    // A dictionary property's values: named additions and removals, each checked against the values it has.
     protected virtual async Task PlanValueChangesAsync(CatalogDraft draft, CatalogPlannedChange change, string label, ChangePropertyChange request)
     {
         var property = change.Property;
@@ -688,7 +670,6 @@ public class CatalogChangePlanner(
         }
     }
 
-    // Each added value is new to the property, and not removed by the same change.
     protected virtual void CheckAddedValues(Property property, IList<PropertyDictionaryItem> existing, IList<string> added, IList<string> removed)
     {
         foreach (var value in added)
@@ -705,8 +686,7 @@ public class CatalogChangePlanner(
         }
     }
 
-    // A property by its name: of the category named, or of the catalog itself, else of the one category of the catalog
-    // that has it. A property this call adds is refused: its definition belongs in its add_property.
+    // Of the category named, else of the catalog itself, else of the one category of the catalog that has it.
     protected virtual async Task<(CatalogDraftCategory Owner, Property Property)> FindPropertyAsync(CatalogDraft draft, string categoryPathOrId, string propertyName)
     {
         var name = RequireName(propertyName, "property is required: the property's name, as get_catalog_structure shows it.");
@@ -756,7 +736,6 @@ public class CatalogChangePlanner(
         throw new McpException($"Catalog '{draft.Catalog.Name}' has no property named '{name}'. get_catalog_structure lists the properties.");
     }
 
-    // The categories of the catalog's tree that have a saved property of the name, each with the draft's copy of it.
     protected virtual async Task<IList<(CatalogDraftCategory Owner, Property Property)>> FindInCategoriesAsync(CatalogDraft draft, string name)
     {
         var found = new List<(CatalogDraftCategory Owner, Property Property)>();
@@ -776,9 +755,8 @@ public class CatalogChangePlanner(
         return found;
     }
 
-    // What the removal of a category deletes, as the user may see it: the catalog's own objects counted; another catalog's
-    // products and links counted only when the user may read that catalog, else said once without a count. The approved
-    // run's answer is kept for the requester, so it counts only the catalog's own.
+    // Another catalog's products and links are counted only when the user may read that catalog, else said once without
+    // a count; the approved run's answer, kept for the requester, counts only the catalog's own.
     protected virtual async Task<IList<string>> GetCategoryRemovalWarningsAsync(CatalogDraft draft, string label, CategoryRemovalLoss loss)
     {
         var catalogId = draft.Catalog.Id;
@@ -835,8 +813,6 @@ public class CatalogChangePlanner(
         return warnings;
     }
 
-    // The products of other catalogs filed under the removed categories, and the links into and out of them, each counted
-    // and named with its catalog when the user may read that catalog; the rest said once, without a count.
     protected virtual async Task<IList<string>> GetLinkWarningsAsync(CatalogDraft draft, IList<string> otherProducts, CategoryRemovalLoss loss)
     {
         var catalogId = draft.Catalog.Id;
@@ -913,7 +889,6 @@ public class CatalogChangePlanner(
         return warnings;
     }
 
-    // "2 categories of catalog 'Office' linked into them lose their links, and stay in their own catalog."
     protected virtual string DescribeLinksIn(string catalogName, int count)
     {
         var (lose, stay) = count == 1 ? ("loses its link", "stays in its") : ("lose their links", "stay in their");
@@ -921,8 +896,8 @@ public class CatalogChangePlanner(
         return $"{Count(count, "category", "categories")} of catalog '{catalogName}' linked into them {lose}, and {stay} own catalog.";
     }
 
-    // What a property's removal deletes. The platform deletes the values by the property's name on every product of the
-    // catalog, or every category, so the values of another property of that name there go too.
+    // The platform deletes the values by the property's name on every product of the catalog, or every category, so the
+    // values of another property of that name go too.
     protected virtual async Task<IList<string>> GetPropertyRemovalWarningsAsync(CatalogDraft draft, Property property)
     {
         var onItems = property.Type is PropertyType.Product or PropertyType.Variation;
@@ -952,8 +927,6 @@ public class CatalogChangePlanner(
         return warnings;
     }
 
-    // What the removal does to the property's values: on the catalog's products and variations, counted in the search index;
-    // on its categories, or on the catalog itself, said.
     protected virtual async Task<string> GetValuesRemovalWarningAsync(CatalogDraft draft, Property property, bool onItems)
     {
         if (!onItems)
@@ -974,8 +947,7 @@ public class CatalogChangePlanner(
         };
     }
 
-    // The other properties of the name that the platform's deletion by name reaches, each by where it is declared: on the
-    // catalog's products and variations, or of the property's own type.
+    // The other properties of the name that the platform's deletion by name reaches.
     protected virtual async Task<IList<string>> GetSameNameOwnersAsync(CatalogDraft draft, Property property, bool onItems)
     {
         var sameName = (await propertyService.GetAllCatalogPropertiesAsync(draft.Catalog.Id))
@@ -993,8 +965,7 @@ public class CatalogChangePlanner(
         return owners;
     }
 
-    // An existing property the request names with another definition: setup_catalog leaves it as it is, and says how it
-    // differs.
+    // setup_catalog leaves an existing property as it is and says how the request's definition differs.
     protected virtual async Task<string> GetDefinitionWarningAsync(CatalogDraft draft, CatalogDraftCategory node, CatalogDraftCategory owner, Property existing,
         CatalogSetupProperty request)
     {
@@ -1022,8 +993,6 @@ public class CatalogChangePlanner(
             "display name, required and values.";
     }
 
-    // The request's type, applies_to, required and multivalue that differ from the existing property's, each by the value it
-    // has.
     protected virtual IList<string> GetFieldDifferences(Property existing, CatalogSetupProperty request)
     {
         var differences = new List<string>();
@@ -1051,7 +1020,6 @@ public class CatalogChangePlanner(
         return differences;
     }
 
-    // How the request's dictionary values differ from the existing property's: it has no dictionary, or misses some of them.
     protected virtual async Task<IList<string>> GetValueDifferencesAsync(Property existing, CatalogSetupProperty request)
     {
         var values = ReadValues(request.Values, existing.Name);
@@ -1091,9 +1059,8 @@ public class CatalogChangePlanner(
         }
     }
 
-    // The back office's check of a new property's name (CategoryPropertyNameValidator), on the saved category the new
-    // property goes under. Its refusals name the other property's category, which may be one of a catalog the user may
-    // not read, so they are told without it.
+    // The back office's name check (CategoryPropertyNameValidator). Its refusals name the other property's category,
+    // which may be in a catalog the user may not read, so they are told without it.
     protected virtual async Task ValidatePropertyNameAsync(CatalogDraft draft, CatalogDraftCategory owner, Property property)
     {
         var saved = owner;
@@ -1135,8 +1102,7 @@ public class CatalogChangePlanner(
         }
     }
 
-    // A category of the catalog by its path or id, which the call may change: refused when it is not found, or linked from
-    // another catalog.
+    // A category the call may change: refused when it is not found or linked from another catalog.
     protected virtual async Task<CatalogDraftCategory> FindCategoryAsync(CatalogDraft draft, string pathOrId)
     {
         var node = await draftTree.FindAsync(draft, pathOrId)
@@ -1151,13 +1117,11 @@ public class CatalogChangePlanner(
         return node;
     }
 
-    // A category of the catalog by its path or id, as FindCategoryAsync finds it; left out, the catalog's root.
     private async Task<CatalogDraftCategory> FindCategoryOrRootAsync(CatalogDraft draft, string pathOrId)
     {
         return string.IsNullOrWhiteSpace(pathOrId) ? draft.Root : await FindCategoryAsync(draft, pathOrId);
     }
 
-    // A saved category: one the call adds is refused, with what to do instead.
     protected virtual async Task<CatalogDraftCategory> FindSavedCategoryAsync(CatalogDraft draft, string pathOrId, string instead)
     {
         var node = await FindCategoryAsync(draft, RequireName(pathOrId, "category is required: its path, such as 'Printers > Laser', or its id."));
@@ -1188,8 +1152,7 @@ public class CatalogChangePlanner(
         return await dictionaryItemSearchService.SearchAllNoCloneAsync(criteria);
     }
 
-    // A code from the category's name, as the catalog import gives one; 5 random characters, as the back office's
-    // template, when the name gives none.
+    // As the catalog import gives one; 5 random characters, as the back office's template, when the name gives none.
     protected virtual string GetCode(string name)
     {
         var slug = name.GenerateSlug();
@@ -1223,13 +1186,11 @@ public class CatalogChangePlanner(
         };
     }
 
-    // A type or applies_to name as the parsers match it: trimmed, in lower case, and empty when left out.
     protected static string NormalizeName(string name)
     {
         return name?.Trim().ToLowerInvariant() ?? string.Empty;
     }
 
-    // Values as sent: trimmed, none empty, none twice ignoring case, none longer than the database keeps.
     protected virtual IList<string> ReadValues(IList<string> values, string propertyName)
     {
         var result = new List<string>();
@@ -1281,7 +1242,6 @@ public class CatalogChangePlanner(
         return property.DisplayNames?.FirstOrDefault(x => x.LanguageCode.EqualsIgnoreCase(language))?.Name;
     }
 
-    // The display name in the catalog's default language; an empty one removes it.
     protected virtual void SetDisplayName(Property property, string language, string name)
     {
         if (name?.Length > MaxTextLength)
@@ -1302,7 +1262,6 @@ public class CatalogChangePlanner(
         property.DisplayNames = displayNames;
     }
 
-    // "short_text, product, required, values: Red, Blue".
     protected virtual string DescribeDefinition(Property property, IList<string> values)
     {
         var parts = new List<string> { ToName(property.ValueType), ToName(property.Type) };
@@ -1352,9 +1311,8 @@ public class CatalogChangePlanner(
                 "does not cover.");
     }
 
-    // A placeholder category of another catalog, whose categories are linked into a removed category: the removal deletes
-    // their links, as remove_link does with catalog:categories:delete on the linked category. The refusal names no catalog,
-    // which the user may not read.
+    // A placeholder category of the linking catalog, checked as remove_link checks a link; the refusal names no
+    // catalog, which the user may not read.
     protected virtual CatalogPermissionNeed CreateLinkedCategoriesDeleteNeed(CatalogDraft draft, string label, string catalogId)
     {
         var category = AbstractTypeFactory<Category>.TryCreateInstance();
@@ -1365,8 +1323,7 @@ public class CatalogChangePlanner(
             "on those categories, as remove_link does: your permission does not cover them.");
     }
 
-    // A placeholder product of the catalog whose products are linked into a removed category: the removal deletes their links,
-    // as remove_link does with catalog:products:delete on the linked product.
+    // A placeholder product of the linking catalog, checked as remove_link checks a link.
     protected virtual CatalogPermissionNeed CreateLinkedProductsDeleteNeed(CatalogDraft draft, string label, string catalogId)
     {
         var product = AbstractTypeFactory<CatalogProduct>.TryCreateInstance();
@@ -1410,7 +1367,6 @@ public class CatalogChangePlanner(
         return plan;
     }
 
-    // A planned change, added to the plan; label: what it works on, as answers name it.
     protected virtual CatalogPlannedChange CreateChange(CatalogChangePlan plan, int number, string operation, CatalogDraftCategory category, string label)
     {
         return AddChange(plan, AbstractTypeFactory<CatalogPlannedChange>.TryCreateInstance(), number, operation, category, label);
@@ -1508,7 +1464,6 @@ public class CatalogChangePlanner(
         return count == 1 ? "1 product or variation" : $"{count} products and variations";
     }
 
-    // "a, b and c".
     protected static string JoinWords(IList<string> words)
     {
         return words.Count <= 1 ? string.Join(string.Empty, words) : $"{string.Join(", ", words.Take(words.Count - 1))} and {words[^1]}";

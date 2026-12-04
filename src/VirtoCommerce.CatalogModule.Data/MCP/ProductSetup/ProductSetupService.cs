@@ -28,12 +28,10 @@ public class ProductSetupService(
     ILogger<ProductSetupService> logger)
     : IProductSetupService
 {
-    // What the parts read of a product: the storefront's view of it, without variations, associations and inventory.
     public const ItemResponseGroup ProductResponseGroup = ItemResponseGroup.ItemInfo | ItemResponseGroup.ItemAssets |
         ItemResponseGroup.ItemProperties | ItemResponseGroup.ItemEditorialReviews | ItemResponseGroup.Links | ItemResponseGroup.Outlines;
 
-    // Catalog's part comes first: the other parts read the products it plans. The other parts do not depend on each other,
-    // so they follow by name, in an order no module has to choose.
+    // Catalog's part first, as the others read the products it plans; the others by name, as none depends on another.
     public virtual IList<IProductSetupPart> GetParts()
     {
         return parts
@@ -82,8 +80,7 @@ public class ProductSetupService(
             }
             catch (Exception ex)
             {
-                // The answer never carries an exception's text: it may hold a third party's trace or a secret. The part's
-                // check reports the part as not checked, and the tools show its state as unavailable.
+                // The answer never carries an exception's text: it may hold a third party's trace or a secret.
                 logger.LogError(ex, "The product setup part {Part} could not read the products of the store {StoreId}", part.Name, store.Id);
             }
         }
@@ -109,7 +106,6 @@ public class ProductSetupService(
         return await RunChecksAsync(context);
     }
 
-    // A critical finding blocks the sale, whatever the case of its severity.
     public virtual bool BlocksSale(McpFinding finding)
     {
         ArgumentNullException.ThrowIfNull(finding);
@@ -117,7 +113,6 @@ public class ProductSetupService(
         return McpFindingSeverities.Critical.EqualsIgnoreCase(finding.Severity);
     }
 
-    // Catalog's part plans first: a row it refuses is not given to the parts after it, which plan on its product.
     public virtual async Task PlanAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs = null)
     {
         var context = await CreateContextAsync(store, rows, storeCatalogs);
@@ -138,10 +133,6 @@ public class ProductSetupService(
         }
     }
 
-    // Catalog's part saves the new and changed products first, so the parts after it work on saved products; each other
-    // part applies only the rows its plan changes. Catalog's part failing fails the call. A part after it that fails leaves
-    // the products saved and the parts after it not applied, as Store's setup does with its parts; the rows say which of
-    // their parts were not saved.
     public virtual async Task ApplyAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs = null)
     {
         var context = await CreateContextAsync(store, rows, storeCatalogs);
@@ -175,8 +166,6 @@ public class ProductSetupService(
         }
     }
 
-    // Applies a part after Catalog's and says whether it was saved. A part that fails is logged, and its rows name it: their
-    // products are saved already.
     protected virtual async Task<bool> ApplyPartAsync(ProductSetupContext context, IProductSetupSection part, IList<ProductSetupRow> rows)
     {
         try
@@ -203,7 +192,7 @@ public class ProductSetupService(
         }
     }
 
-    // The context of rows: their products are the rows' own, as the tools resolved them and the parts plan them.
+    // The rows' own products, not copies: the parts plan on them.
     protected virtual async Task<ProductSetupContext> CreateContextAsync(Store store, IList<ProductSetupRow> rows, StoreCatalogs storeCatalogs)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -231,7 +220,6 @@ public class ProductSetupService(
         return await CreateCheckContextAsync(store, products, storeCatalogs);
     }
 
-    // The context of a check: the products, and what the search index holds for them.
     protected virtual async Task<ProductSetupContext> CreateCheckContextAsync(Store store, IList<CatalogProduct> products, StoreCatalogs storeCatalogs)
     {
         storeCatalogs ??= await GetStoreCatalogsAsync(store);
@@ -253,8 +241,7 @@ public class ProductSetupService(
         {
             try
             {
-                // A finding belongs to the part that found it, whatever category it names: the part's read permission
-                // decides who sees it.
+                // The part that found it, whatever category it names: the part's read permission decides who sees it.
                 foreach (var finding in await check.CheckAsync(context) ?? [])
                 {
                     finding.Category = check.Name;
@@ -272,9 +259,7 @@ public class ProductSetupService(
         return findings;
     }
 
-    // What the search index holds for the products, in one query by their ids: whether each one is there, its change date
-    // and the store's currencies it has a price in. Null when the index cannot be read: the product part then reports
-    // itself as not checked.
+    // Null when the index cannot be read: the product part then reports itself as not checked.
     protected virtual async Task<IDictionary<string, ProductIndexState>> GetIndexStatesAsync(ProductSetupContext context)
     {
         var result = new Dictionary<string, ProductIndexState>(StringComparer.OrdinalIgnoreCase);
@@ -323,10 +308,8 @@ public class ProductSetupService(
         return result;
     }
 
-    // The ids of the catalogs whose products the store's catalog holds: its own when it is physical, and every catalog that
-    // links categories or products into it, or into the subtree of a category linked into it, at any depth. The walk keeps
-    // the categories it has seen, so links that close a loop end it. Its cost grows with the linked categories and the
-    // links, never with the products.
+    // The walk keeps the categories it has seen, so links that close a loop end it; its cost grows with the linked
+    // categories and the links, never with the products.
     protected virtual async Task<ISet<string>> GetSoldCatalogIdsAsync(Catalog storeCatalog)
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -376,7 +359,6 @@ public class ProductSetupService(
         return result;
     }
 
-    // The ids of the catalogs that link categories or products into the catalog, anywhere in it.
     protected virtual async Task<IList<string>> GetLinkingCatalogIdsAsync(string catalogId)
     {
         using var repository = repositoryFactory();
@@ -397,15 +379,14 @@ public class ProductSetupService(
             .ToList();
     }
 
-    // The category links into a catalog as outlines follow them: a link into a category belongs to the category's catalog,
-    // whatever target catalog the link names (the API saves any), and a link into a catalog's root to that catalog.
+    // As outlines follow links: a link into a category belongs to the category's catalog, whatever target catalog it
+    // names (the API saves any); a link into a catalog's root to that catalog.
     protected virtual IQueryable<CategoryRelationEntity> IntoCatalog(IQueryable<CategoryRelationEntity> links, string catalogId)
     {
         return links.Where(x => (x.TargetCategoryId == null && x.TargetCatalogId == catalogId) ||
             (x.TargetCategoryId != null && x.TargetCategory.CatalogId == catalogId));
     }
 
-    // The product links into a catalog, as the category links.
     protected virtual IQueryable<CategoryItemRelationEntity> IntoCatalog(IQueryable<CategoryItemRelationEntity> links, string catalogId)
     {
         return links.Where(x => (x.CategoryId == null && x.CatalogId == catalogId) || (x.CategoryId != null && x.Category.CatalogId == catalogId));
@@ -422,7 +403,7 @@ public class ProductSetupService(
         return finding;
     }
 
-    // The field of the product's price in a currency, as Pricing indexes it: "price_usd".
+    // As Pricing indexes a price: "price_usd".
     protected virtual string GetPriceField(string currency)
     {
         return $"{IndexFields.PricePrefix}{currency}".ToLowerInvariant();

@@ -13,11 +13,8 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// Applies a plan in order, as the back office saves the same changes: a catalog through ICatalogService, categories through
-// ICategoryService and the mover that REST's move uses, properties through IPropertyService, dictionary values through their
-// service, links with the linked categories and products, as the links API saves them. Consecutive additions are saved
-// together; a failure stops the rest, and nothing is rolled back. A failure is logged; the answer says what failed in the
-// applier's own words (McpException), never in an exception's text.
+// Saves the changes as the back office does, through the same services; consecutive additions are saved together, and
+// a failure stops the rest without rolling anything back.
 public class CatalogChangeApplier(
     ICatalogService catalogService,
     ICategoryService categoryService,
@@ -59,9 +56,7 @@ public class CatalogChangeApplier(
         return result;
     }
 
-    // The answer never carries an exception's text: it may hold a third party's trace or a secret. The applier's own
-    // refusals (McpException) say what was not found, or what was saved before the failure. The other changes of the batch
-    // were not saved either.
+    // Only the applier's own refusals (McpException) reach the answer: other exceptions may hold a trace or a secret.
     protected virtual string GetError(Exception ex, IList<CatalogPlannedChange> batch)
     {
         var error = ex is McpException ? ex.Message : "It could not be applied; the platform log has the details.";
@@ -74,8 +69,7 @@ public class CatalogChangeApplier(
         };
     }
 
-    // Consecutive additions of categories, each after its parent's save, of properties, or consecutive changes of links; any
-    // other change alone.
+    // A category whose parent is in the batch starts the next one: the parent needs its id from its own save.
     protected virtual IList<CatalogPlannedChange> TakeBatch(IList<CatalogPlannedChange> changes, int start)
     {
         var first = changes[start];
@@ -118,7 +112,7 @@ public class CatalogChangeApplier(
         };
     }
 
-    // The new categories as planned; a parent added by the call has its id from its own save before.
+    // A parent the call adds has its id from its own save before.
     protected virtual async Task AddCategoriesAsync(IList<CatalogPlannedChange> batch)
     {
         var categories = batch.Select(x =>
@@ -129,12 +123,10 @@ public class CatalogChangeApplier(
             return category;
         }).ToList();
 
-        // The save gives each category its id.
         await categoryService.SaveChangesAsync(categories);
     }
 
-    // As the links API: the linked categories and products read with their links, each link added or removed, then one save
-    // of the categories and one of the products. A link into a category the call added names its id from that save.
+    // As the links API saves links: the linked objects read with their links, changed, then saved.
     protected virtual async Task SaveLinksAsync(IList<CatalogPlannedChange> batch, bool add)
     {
         var categoryIds = batch.Where(x => x.LinkedCategory != null).Select(x => x.LinkedCategory.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -158,7 +150,6 @@ public class CatalogChangeApplier(
         }
     }
 
-    // One change's link, added to or removed from the links of what it links, among the categories and products read.
     protected virtual void ApplyLink(CatalogPlannedChange change, IList<Category> categories, IList<CatalogProduct> products, bool add)
     {
         IHasLinks entry = change.LinkedCategory != null
@@ -213,7 +204,6 @@ public class CatalogChangeApplier(
         }
     }
 
-    // Dictionary values saved after their property: a failure says what was saved before it.
     protected virtual async Task SaveValuesAsync(IList<PropertyDictionaryItem> items, string savedBefore)
     {
         try
@@ -236,7 +226,7 @@ public class CatalogChangeApplier(
         await categoryService.SaveChangesAsync([category]);
     }
 
-    // As REST's move: the category's list entry with its outline, which the mover's check of a move under itself reads.
+    // As REST's move: with its outline, which the mover's check of a move under itself reads.
     protected virtual async Task MoveCategoryAsync(CatalogPlannedChange change)
     {
         var category = (await categoryService.GetAsync([change.Category.Category.Id], $"{CategoryResponseGroup.Info},{CategoryResponseGroup.WithOutlines}")).FirstOrDefault()
@@ -254,7 +244,7 @@ public class CatalogChangeApplier(
         await categoryMover.ConfirmMoveAsync(moved);
     }
 
-    // The saved property again, with the planned display names and required; then the dictionary values.
+    // The saved property again, whole, with the planned display names and required.
     protected virtual async Task ChangePropertyAsync(CatalogPlannedChange change)
     {
         if (change.PropertyChanged)

@@ -12,19 +12,14 @@ using VirtoCommerce.SearchModule.Core.Services;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// A store's products in the search index, as one user may see them, in the index's own terms, so that every figure is
-// one query whose cost does not grow with the catalog: a count asks for one document (Take = 1), and a list for one page.
-// The products are those the storefront can reach from the store's catalog (__outline), products and not variations, of
-// a catalog the user may read and of none the user may not read: the index lists a product under every catalog that
-// links it, so a product of a catalog the user may not read, linked into a readable one, is left out. The storefront's
-// own terms come from StorefrontProductIndex, which the store's readiness rule uses too.
+// Of the catalogs the user may read and of none they may not: the index lists a product under every catalog that links
+// it, so an unreadable catalog's product linked into a readable one is left out.
 public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProductIndex storefront)
 {
     public const string CatalogField = StorefrontProductIndex.CatalogField;
     public const string ModifiedDateField = ProductSetupService.IndexFields.ModifiedDate;
     public const string NameSortField = "__sort";
 
-    // How many of the user's products of the store the filter matches; 0 without a catalog the user may read.
     public virtual async Task<long> CountAsync(CatalogStoreView view, IFilter filter = null, string outline = null)
     {
         if (view.ReadableCatalogs.Count == 0)
@@ -35,7 +30,6 @@ public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProduct
         return await storefront.CountAsync(GetFilters(view, outline).Append(filter).Where(x => x != null).And());
     }
 
-    // One page of the user's products of the store: their ids in the index's order, and how many match.
     public virtual async Task<(IList<string> Ids, long TotalCount)> SearchAsync(CatalogStoreView view, string keyword, string outline,
         IList<SortingField> sorting, int skip, int take)
     {
@@ -59,19 +53,16 @@ public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProduct
         return ((response?.Documents ?? []).Select(x => x.Id).ToList(), response?.TotalCount ?? 0);
     }
 
-    // The products the storefront lists: visible, within their dates.
     public virtual IFilter GetListedFilter(DateTime now)
     {
         return storefront.GetListedFilter(now);
     }
 
-    // Hidden: inactive, or under an inactive category.
     public virtual IFilter GetHiddenFilter()
     {
         return storefront.GetHiddenFilter();
     }
 
-    // Not started yet, or ended.
     public virtual IFilter GetOutsideDatesFilter(DateTime now)
     {
         return storefront.GetOutsideDatesFilter(now);
@@ -82,7 +73,7 @@ public class StoreProductIndex(ISearchProvider searchProvider, StorefrontProduct
         return storefront.GetWithinDatesFilter(now);
     }
 
-    // outline: a category's outline in the store's catalog, "catalog/category/...", or null for the whole catalog.
+    // outline: "catalog/category/..." in the store's catalog, or null for the whole catalog.
     protected virtual IList<IFilter> GetFilters(CatalogStoreView view, string outline)
     {
         var filters = new List<IFilter>

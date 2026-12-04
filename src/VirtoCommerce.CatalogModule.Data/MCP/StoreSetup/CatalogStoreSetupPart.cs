@@ -98,9 +98,8 @@ public class CatalogStoreSetupPart(
         return section;
     }
 
-    // What is missing: the store's catalog, the store's languages its catalog lacks, and products the storefront lists. The
-    // catalog as the request plans it counts, so a change of the store's languages sent without the catalog section shows
-    // what its catalog would lack, and a switch to another catalog is checked on that catalog.
+    // The catalog as the request plans it counts, so a change of the store's languages or catalog is checked on the
+    // catalog the store would have.
     public virtual async Task<IList<McpFinding>> CheckAsync(StoreSetupContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -140,9 +139,7 @@ public class CatalogStoreSetupPart(
         return findings;
     }
 
-    // The storefront lists no product of the store's catalog: customers find an empty store. One count of the search index,
-    // as the storefront lists products, whatever the catalog's size. Whether the listed products can be bought is each
-    // product's own check; the store's price and stock rules are Pricing's and Inventory's parts.
+    // Only whether anything is listed: whether it can be bought is each product's own check.
     protected virtual async Task<McpFinding> CheckListedAsync(Store store, Catalog catalog)
     {
         if (await storefrontIndex.CountListedAsync(catalog.Id, DateTime.UtcNow) > 0)

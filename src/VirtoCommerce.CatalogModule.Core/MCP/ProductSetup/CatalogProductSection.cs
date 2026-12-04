@@ -3,8 +3,7 @@ using System.ComponentModel;
 
 namespace VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 
-// Catalog's fields of a product row, as get_product shows a product and the product tools take one: the other parts'
-// sections sit beside them under their names, such as "price" and "stock". A field that is left out changes nothing.
+// Catalog's fields of a product row, beside the other parts' sections. A field left out changes nothing.
 public class CatalogProductSection
 {
     [Description("SKU: the key of every product action, unique in the product's physical catalog.")]

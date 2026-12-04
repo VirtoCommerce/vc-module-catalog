@@ -8,30 +8,25 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.Data.Search.BrowseFilters;
 
-// A store's filters as the back office's rows (AggregationProperty) and back. The back office's API and the store setup's
-// filters both convert through it, so they save the same filters. Created by AbstractTypeFactory: a solution overrides it
-// by registering its subclass.
+// The back office's API and the store setup both convert through it, so they save the same filters. Created by
+// AbstractTypeFactory, so a solution overrides it with a subclass.
 public class BrowseFilterConverter
 {
     public const string AttributeType = "Attribute";
     public const string RangeType = "Range";
     public const string PriceRangeType = "PriceRange";
 
-    // The index's own fields the back office offers as value filters, with size 0: the categories (__outline,
-    // __outline_named) and the category paths (__path) of the products.
+    // The index fields the back office offers as value filters, with size 0.
     public virtual IList<string> GetIndexKeys()
     {
         return ["__outline", "__outline_named", "__path"];
     }
 
-    // The name of a price range's row: "Price USD".
     public virtual string GetPriceRowName(string currency)
     {
         return $"Price {currency}";
     }
 
-    // The filters to save from the rows: the selected rows, each name once, in their order, a row without a size with the
-    // default size. A property in several languages, without a dictionary, also gets a filter per language of the store.
     public virtual IList<IBrowseFilter> ToFilters(IEnumerable<AggregationProperty> rows, IEnumerable<Property> catalogProperties, IEnumerable<string> storeLanguages, int defaultSize)
     {
         ArgumentNullException.ThrowIfNull(rows);
@@ -58,7 +53,6 @@ public class BrowseFilterConverter
             .ToArray();
     }
 
-    // A saved filter as its row, selected, or null for a filter of another kind.
     public virtual AggregationProperty ToRow(IBrowseFilter filter)
     {
         return filter switch
@@ -97,9 +91,8 @@ public class BrowseFilterConverter
         };
     }
 
-    // Culture-specific aggregations for multivalue, multilanguage, non-dictionary properties, to allow future facet
-    // filtering: a copy of the row per language of the store, named by the language in lower case. Look for details at
-    // PT-3044, VP-7549.
+    // Culture-specific copies of the row for multivalue, multilanguage, non-dictionary properties, to allow future
+    // facet filtering. Look for details at PT-3044, VP-7549.
     protected virtual IList<AggregationProperty> GetLanguageRows(AggregationProperty row, IList<Property> catalogProperties, IList<string> storeLanguages)
     {
         var catalogProperty = catalogProperties.FirstOrDefault(x => x.Name == row.Name);
@@ -164,7 +157,6 @@ public class BrowseFilterConverter
         return SortStringsAsNumbers(values?.SelectMany(v => new[] { v.Lower, v.Upper }))?.ToArray();
     }
 
-    // The ranges between the bounds; none without bounds.
     protected virtual RangeFilterValue[] GetRangeFilterValues(IList<string> bounds, bool isPriceRange = false)
     {
         if (bounds.IsNullOrEmpty())

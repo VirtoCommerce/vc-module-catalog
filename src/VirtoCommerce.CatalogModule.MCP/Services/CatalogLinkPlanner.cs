@@ -14,10 +14,8 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The links of a virtual catalog as the virtual catalog tools name them: a category or a product of a physical catalog,
-// found for the user of the call and refused, with the words of an unknown one, when the user may not read it. A link brings
-// in objects of physical catalogs only: a physical category's parents are never virtual, so no link can close a loop, which
-// would make outline building recurse without end.
+// A link brings in objects of physical catalogs only: a physical category's parents are never virtual, so no link can
+// close a loop, which would make outline building recurse without end.
 public class CatalogLinkPlanner(
     CatalogAccess access,
     CatalogTree tree,
@@ -27,8 +25,8 @@ public class CatalogLinkPlanner(
     IProductSearchService productSearchService,
     ILinkSearchService linkSearchService)
 {
-    // The category or product a link request names, in a physical catalog the user may read. isApprovedRun: the answer is
-    // kept for the requester, so a refusal names no id.
+    // One the user may not read is refused as an unknown one. isApprovedRun: the answer is kept for the requester,
+    // so a refusal names no id.
     public virtual async Task<CatalogLinkSource> ResolveAsync(ClaimsPrincipal user, CatalogLinkRequest request, bool isApprovedRun = false)
     {
         var category = request?.Category?.Trim();
@@ -45,7 +43,6 @@ public class CatalogLinkPlanner(
             : await ResolveProductAsync(user, sku, request.Catalog?.Trim(), isApprovedRun);
     }
 
-    // Whether the object is linked into the target after the changes the call planned so far.
     public virtual async Task<bool> IsLinkedAsync(CatalogDraft draft, CatalogDraftCategory target, CatalogLinkSource source)
     {
         if (draft.PlannedLinks.TryGetValue(GetLinkKey(target, source), out var added))
@@ -75,8 +72,7 @@ public class CatalogLinkPlanner(
         return (await linkSearchService.SearchAsync(criteria)).TotalCount > 0;
     }
 
-    // The products a linked category brings in: those of its own catalog in its subtree, in the database. The cost grows with
-    // the subtree, not the catalog.
+    // Its own catalog's products in its subtree, from the database: the cost grows with the subtree, not the catalog.
     public virtual async Task<int> CountProductsAsync(Category category)
     {
         var criteria = AbstractTypeFactory<ProductSearchCriteria>.TryCreateInstance();
@@ -88,14 +84,12 @@ public class CatalogLinkPlanner(
         return (await productSearchService.SearchNoCloneAsync(criteria)).TotalCount;
     }
 
-    // A key of a link within one call: the target, and the object it brings in.
     public virtual string GetLinkKey(CatalogDraftCategory target, CatalogLinkSource source)
     {
         return $"{(target.IsRoot ? string.Empty : target.Key)}|{source.ObjectType}|{source.ObjectId}";
     }
 
-    // A physical catalog by its id or its name, among the catalogs the user may read. A name that several catalogs share is
-    // refused with their ids; in an approved run, read with the approver's access, with their count.
+    // A shared name is refused with the ids, or only their count in an approved run, read with the approver's access.
     public virtual async Task<Catalog> FindCatalogAsync(ClaimsPrincipal user, string idOrName, bool isApprovedRun = false)
     {
         if (string.IsNullOrWhiteSpace(idOrName))
@@ -139,7 +133,6 @@ public class CatalogLinkPlanner(
         return catalog;
     }
 
-    // A category by its id, by its path in the catalog, or by a path that starts with its catalog: "MFD > Inkjet Printers".
     protected virtual async Task<CatalogLinkSource> ResolveCategoryAsync(ClaimsPrincipal user, string category, string catalogIdOrName, bool isApprovedRun)
     {
         Category found = null;
@@ -170,8 +163,7 @@ public class CatalogLinkPlanner(
                 throw new McpException($"'{category}' names no category: give its path after its catalog, such as 'MFD > Inkjet Printers'.");
             }
 
-            // The catalog is one the user may read: its categories too, as catalog:categories:read falls back to catalog:read. A
-            // path that names none is refused with the words of an unknown category.
+            // Its categories are readable too, as catalog:categories:read falls back to catalog:read.
             var catalog = await FindCatalogAsync(user, catalogIdOrName, isApprovedRun);
             found = (await tree.FindAsync(user, catalog, path, $"{CategoryResponseGroup.Info},{CategoryResponseGroup.WithOutlines}", isApprovedRun)).Category;
         }
@@ -192,7 +184,7 @@ public class CatalogLinkPlanner(
         return source;
     }
 
-    // A product by its SKU in a physical catalog: a SKU is unique there only.
+    // A SKU is unique in its physical catalog only.
     protected virtual async Task<CatalogLinkSource> ResolveProductAsync(ClaimsPrincipal user, string sku, string catalogIdOrName, bool isApprovedRun)
     {
         if (string.IsNullOrEmpty(catalogIdOrName))
@@ -208,7 +200,7 @@ public class CatalogLinkPlanner(
         criteria.ResponseGroup = ItemResponseGroup.ItemInfo.ToString();
         criteria.Take = 1;
 
-        // The catalog is one the user may read: its products too, as catalog:products:read falls back to catalog:read.
+        // Its products are readable too, as catalog:products:read falls back to catalog:read.
         var product = (await productSearchService.SearchAsync(criteria)).Results.FirstOrDefault();
 
         if (product == null)
@@ -229,7 +221,6 @@ public class CatalogLinkPlanner(
         return source;
     }
 
-    // The category's path in its own catalog: "Printers > Inkjet Printers".
     public virtual string GetOwnPath(Category category)
     {
         var outline = category.Outlines?.FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(category.CatalogId) == true);

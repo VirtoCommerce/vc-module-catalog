@@ -1,6 +1,5 @@
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// The operations of apply_catalog_changes, which setup_catalog plans too, and those of the virtual catalog tools.
 public static class CatalogChangeOperations
 {
     // create_virtual_catalog: the catalog itself, before its categories and links.

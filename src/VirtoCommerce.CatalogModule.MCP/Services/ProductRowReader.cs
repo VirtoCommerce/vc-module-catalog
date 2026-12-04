@@ -12,12 +12,9 @@ using VirtoCommerce.Platform.Core.Common;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The product rows of a call, as the agent writes them: Catalog's fields are the row's own, and another part's section
-// sits under its part's name, such as "price". A field the row does not take, or a value of the wrong type, refuses the
-// row only: the other rows of the call go on.
+// A field the row does not take, or a value of the wrong type, refuses the row only: the other rows go on.
 public class ProductRowReader(IProductSetupService setupService)
 {
-    // Catalog's fields as the agent writes them: sku, name, category, parent_sku and the others.
     public static IReadOnlyList<string> CatalogFields { get; } = typeof(CatalogProductSection).GetProperties()
         .Select(x => McpSerialization.Options.PropertyNamingPolicy?.ConvertName(x.Name) ?? x.Name)
         .ToList();
@@ -79,8 +76,6 @@ public class ProductRowReader(IProductSetupService setupService)
         return row;
     }
 
-    // A section read into its type; a value of the wrong type refuses the row with the field's path. The refusal of another
-    // part's section repeats the shape the part describes, so the agent can write it.
     protected virtual object ReadSection(ProductSetupRow row, string sectionName, JsonElement element, Type type)
     {
         try
@@ -103,8 +98,7 @@ public class ProductRowReader(IProductSetupService setupService)
         }
     }
 
-    // The shape a part gives its section ([Description] on its SectionType); null for Catalog's own fields, which the tool's
-    // description lists, and for a part that gives none.
+    // Null for Catalog's own fields, which the tool's description lists.
     protected virtual string GetSectionShape(string sectionName, Type type)
     {
         return sectionName == null ? null : type.GetCustomAttribute<DescriptionAttribute>()?.Description;

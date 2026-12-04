@@ -2,8 +2,7 @@ using System.Collections.Generic;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// A property as setup_catalog and add_property take it, in the names get_catalog_structure shows: type short_text when
-// left out, applies_to product when left out; values make it a dictionary property with those values.
+// Defaults: type short_text, applies_to product; values make it a dictionary property.
 public class CatalogSetupProperty
 {
     public string Name { get; set; }

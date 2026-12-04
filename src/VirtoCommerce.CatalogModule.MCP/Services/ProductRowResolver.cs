@@ -14,17 +14,13 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The rows of save_products resolved for a user in a store: the product each SKU names in the catalogs the user may read
-// (a copy), or a new product in the row's category; the category an existing product moves to; the parent of a
-// variation; and the product permission each row needs on its own catalog, checked for the user. A row that cannot be
-// resolved is refused with the reason; the other rows go on.
+// Only the catalogs the user may read; a row that cannot be resolved is refused with the reason, the others go on.
 public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StoreProducts storeProducts, ICategoryService categoryService,
     ProductCategoryPaths categoryPaths)
 {
-    // The SKUs one product search looks up.
     public const int SkuBatchSize = 500;
 
-    // What a row's category is read with: its properties, inherited ones included, which a new product takes.
+    // With its properties, inherited ones included, which a new product takes.
     public const string CategoryResponseGroup = "Info,WithProperties,WithParents";
 
     // isApprovedRun: the answer is kept for the requester, so a refusal names no catalog the row does not name.
@@ -60,7 +56,6 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
             if (found?.Count == 1)
             {
                 ResolveExisting(row, found[0], category);
-                // The product's path as get_product shows it to the user, for the answers about a move.
                 row.CurrentCategoryPath = categoryPaths.GetPath(row.Product, view.StoreCatalog.Id, view.CategoryReadableCatalogIds);
             }
             else
@@ -106,7 +101,6 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         }
     }
 
-    // The products of the rows' SKUs and parent SKUs in the catalogs the user may read, by SKU; one search per 500 SKUs.
     protected virtual async Task<IDictionary<string, IList<CatalogProduct>>> FindProductsAsync(ClaimsPrincipal user, CatalogStoreView view, IList<ProductSetupRow> rows)
     {
         var skus = rows
@@ -133,9 +127,8 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         return result;
     }
 
-    // A category of the store's tree, by its path or id, as customers browse it: in a virtual catalog, an own category takes
-    // the one physical category linked directly into it, as products live in physical catalogs only. In an approved run,
-    // read with the approver's access, a refusal counts the categories several share and names none.
+    // In a virtual catalog, an own category stands for the one physical category linked directly into it, as products
+    // live in physical catalogs only. An approved run's refusal counts the categories several share and names none.
     protected virtual async Task<ResolvedCategory> ResolveCategoryAsync(ClaimsPrincipal user, CatalogStoreView view, string value, IDictionary<string, ResolvedCategory> cache,
         bool isApprovedRun)
     {
@@ -168,7 +161,6 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
             }
         }
 
-        // The category as a new product takes it: with its properties, inherited ones included.
         result.Category = (await categoryService.GetAsync([node.Category.Id], CategoryResponseGroup)).FirstOrDefault() ?? node.Category;
         result.Path = node.Path;
 
@@ -180,9 +172,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         return result;
     }
 
-    // The one category of a physical catalog linked directly into an own category of the store's virtual catalog, which a
-    // product of that own category goes into; with the refusal when none or several are linked in. Every category linked
-    // in counts, however many subcategories the own category has.
+    // Every category linked in counts, however many subcategories the own category has; none or several is refused.
     protected virtual async Task<(CatalogTreeNode Node, string Error)> GetLinkedCategoryAsync(ClaimsPrincipal user, CatalogStoreView view, CatalogTreeNode node,
         bool isApprovedRun)
     {
@@ -225,8 +215,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         row.CategoryPath = category.Path;
     }
 
-    // A new product, with its id known before the save, so a variation of the same call refers to it. A variation without
-    // a category takes its parent's.
+    // Its id is set before the save, so a variation of the same call can refer to it.
     protected virtual void ResolveNew(ProductSetupRow row, CatalogProductSection section, ResolvedCategory category)
     {
         var isVariation = !string.IsNullOrWhiteSpace(section.ParentSku);
@@ -262,8 +251,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         }
     }
 
-    // The parent of each variation row: a product of the store or a row of the call, in the same catalog, not a variation
-    // itself. An existing product keeps its parent: it changes in the back office.
+    // An existing product keeps its parent: it changes in the back office.
     protected virtual void ResolveParents(IList<ProductSetupRow> rows, IDictionary<string, IList<CatalogProduct>> products)
     {
         var bySku = rows.Where(x => !x.IsRefused && x.Product != null).GroupBy(x => x.Sku, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.First());
@@ -296,7 +284,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         }
     }
 
-    // A row of an existing variation that sends parent_sku empty is refused: a variation's parent changes in the back office.
+    // An empty parent_sku on an existing variation is refused: a variation's parent changes in the back office.
     protected virtual void CheckParentNotRemoved(ProductSetupRow row)
     {
         if (!row.IsNewProduct && !string.IsNullOrEmpty(row.Product.MainProductId) && GetSection(row).ParentSku != null)
@@ -305,7 +293,6 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         }
     }
 
-    // A row of an existing product that names another parent than its own is refused: the parent changes in the back office.
     protected virtual void CheckParentNotChanged(ProductSetupRow row, CatalogProduct parent)
     {
         if (!parent.Id.EqualsIgnoreCase(row.Product.MainProductId))
@@ -315,7 +302,6 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         }
     }
 
-    // Why a parent SKU names no parent: its row was refused, or neither the store nor the call has it.
     protected virtual string GetMissingParentError(IList<ProductSetupRow> rows, string parentSku)
     {
         var refused = rows.FirstOrDefault(x => x.IsRefused && x.Sku.EqualsIgnoreCase(parentSku));
@@ -325,8 +311,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
             : $"Parent SKU '{parentSku}' was found neither in the store nor in this call.";
     }
 
-    // The parent a parent SKU names: a row of the call, else the one product of the store with the SKU; null when neither
-    // has it.
+    // A row of the call first, else the one product of the store with the SKU; null when neither has it.
     protected virtual CatalogProduct FindParent(string parentSku, IDictionary<string, ProductSetupRow> rowsBySku, IDictionary<string, IList<CatalogProduct>> products)
     {
         if (rowsBySku.TryGetValue(parentSku, out var parentRow))
@@ -361,9 +346,7 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         row.Product.MainProductId = parent.Id;
     }
 
-    // The product permission of each row, on the product's own catalog: catalog:products:create for a new product,
-    // catalog:products:update for an existing one (each falls back to the catalog permission, as the API checks them).
-    // Each is decided once per catalog.
+    // Create for a new product, update for an existing one, on its own catalog, as the products API checks them.
     protected virtual async Task CheckPermissionsAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows, bool isApprovedRun)
     {
         var decisions = new Dictionary<(string CatalogId, string Permission), bool>();
@@ -380,7 +363,6 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         }
     }
 
-    // Properties a product takes from its category or parent, without their values.
     protected virtual List<Property> CopyProperties(IEnumerable<Property> properties)
     {
         return (properties ?? [])

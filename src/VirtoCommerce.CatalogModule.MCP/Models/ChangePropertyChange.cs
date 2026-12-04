@@ -2,8 +2,7 @@ using System.Collections.Generic;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// change_property: the property named by its name, of the category (a path or an id) or, without one, found in the
-// catalog by its name. A field left out changes nothing; dictionary values are named additions and removals.
+// change_property: the property by its name, of the category or found in the catalog; a field left out changes nothing.
 public class ChangePropertyChange
 {
     public string Category { get; set; }

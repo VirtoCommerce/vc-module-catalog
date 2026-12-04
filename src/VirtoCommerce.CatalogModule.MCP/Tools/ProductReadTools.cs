@@ -29,9 +29,7 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// A store's products as its customers get them: found in the search index, which the storefront reads, and checked
-// exactly by every part (content, price, stock). A product tool takes the store as the context of the price, the stock and
-// whether the product can be bought; the user works on a product when its own catalog allows it.
+// The store is the context of price, stock and buyability; the user works on a product when its own catalog allows it.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 [McpPermission(CatalogPermissions.Read, StorePermissions.Read)]
@@ -48,13 +46,11 @@ public class ProductReadTools(
     IMcpPageSizeResolver pageSizeResolver,
     ILogger<ProductReadTools> logger)
 {
-    // The most SKUs one call checks.
     public const int MaxSkus = 100;
 
-    // The most variations get_product lists.
     public const int MaxVariations = 20;
 
-    // What a row of a list needs of a product: its outlines give its category path in the store.
+    // Outlines give the category path in the store.
     public const string RowResponseGroup = $"{nameof(ItemResponseGroup.ItemInfo)},{nameof(ItemResponseGroup.Outlines)}";
 
     public const string OtherCatalogsNote = CatalogOverviewTools.OtherCatalogsNote;
@@ -190,8 +186,7 @@ public class ProductReadTools(
         };
     }
 
-    // The products the SKUs name, also ones not in the search index yet, and the SKUs not found, as the answer names them;
-    // at most MaxSkus of them, and no window with them.
+    // From the database, so also products not in the search index yet; no window with them.
     protected virtual async Task<(IList<CatalogProduct> Products, IList<string> NotFound, string Window, int? NextSkip)> FindNamedProductsAsync(
         ClaimsPrincipal user, CatalogStoreView view, string[] skus, string category, int? skip, int? take)
     {
@@ -215,8 +210,7 @@ public class ProductReadTools(
         return (products, notFound.Count > 0 ? notFound : null, window, null);
     }
 
-    // A window of the store's products, most recently changed first, in a category or in the whole store, and the next
-    // window's skip, null after the last window. A window names no SKUs, so it finds none missing.
+    // The next window's skip is null after the last window.
     protected virtual async Task<(IList<CatalogProduct> Products, IList<string> NotFound, string Window, int? NextSkip)> FindWindowProductsAsync(
         ClaimsPrincipal user, CatalogStoreView view, string category, int? skip, int? take)
     {
@@ -236,7 +230,6 @@ public class ProductReadTools(
         return products.Count == 0 ? [] : await setupService.CheckAsync(view.Store, products.Select(x => x.Id).ToList(), view.StoreCatalogs);
     }
 
-    // A product of a list: what it is, where customers find it, and whether they can buy it.
     protected virtual async Task<object> GetRowAsync(ClaimsPrincipal user, CatalogStoreView view, CatalogProduct product, IList<McpFinding> findings, string link)
     {
         var canBeBought = findingRows.CanBeBought(product, findings);
@@ -273,8 +266,6 @@ public class ProductReadTools(
         };
     }
 
-    // The product in the shape of a product row: Catalog's fields, then each other part's section under its name, or why
-    // it is not shown.
     protected virtual async Task<JsonObject> GetProductRowAsync(ClaimsPrincipal user, CatalogStoreView view, CatalogProduct product)
     {
         var states = await setupService.GetStatesAsync(view.Store, [product.Id], view.StoreCatalogs);
@@ -305,8 +296,7 @@ public class ProductReadTools(
         return row;
     }
 
-    // Catalog's fields of the product row, from the part's state. The part builds the category path without a user: the
-    // path shown is the one the user may read.
+    // The part builds the category path without a user: the path shown here is the one the user may read.
     protected virtual void AddCatalogFields(JsonObject row, CatalogStoreView view, CatalogProduct product, object catalogState)
     {
         foreach (var (key, value) in JsonSerializer.SerializeToNode(catalogState, McpSerialization.Options)?.AsObject() ?? [])
@@ -327,7 +317,6 @@ public class ProductReadTools(
         }
     }
 
-    // A product's variations, at most MaxVariations of them, that the user may read, and how many it has.
     protected virtual async Task<(IList<CatalogProduct> Variations, int TotalCount)> GetVariationsAsync(ClaimsPrincipal user, CatalogProduct product)
     {
         if (!string.IsNullOrEmpty(product.MainProductId))
@@ -346,7 +335,7 @@ public class ProductReadTools(
         return (variations, result.TotalCount);
     }
 
-    // Whether the index has the product; null when the product part could not check it.
+    // Null when the product part could not check it.
     protected virtual bool? IsInIndex(CatalogProduct product, IList<McpFinding> findings)
     {
         var own = findings.Where(x => x.ObjectId.EqualsIgnoreCase(product.Id) && x.Category.EqualsIgnoreCase(CatalogProductSetupPart.PartName)).ToList();
@@ -359,7 +348,6 @@ public class ProductReadTools(
         return !own.Any(x => x.Id.EqualsIgnoreCase(CatalogProductSetupPart.FindingIds.NotInIndex));
     }
 
-    // The store-wide counts of the reasons the search index knows for every product at once.
     protected virtual async Task<object> GetStoreWideCountsAsync(CatalogStoreView view)
     {
         if (!view.IndexFiguresExact)
@@ -389,7 +377,6 @@ public class ProductReadTools(
         return setupService.GetParts().OfType<IProductSetupCheck>().Select(x => x.Name).ToList();
     }
 
-    // "Products 1 to 50 of 1,204,311 in 'Printers', most recently changed first."
     protected virtual string GetWindowText(int skip, int count, long totalCount, string categoryPath)
     {
         var where = string.IsNullOrEmpty(categoryPath) ? "of the store" : $"in '{categoryPath}'";

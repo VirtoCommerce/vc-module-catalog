@@ -12,9 +12,8 @@ using StorePermissions = VirtoCommerce.StoreModule.Core.ModuleConstants.Security
 
 namespace VirtoCommerce.CatalogModule.MCP.Tools;
 
-// Product images, uploaded one by one before save_products links them to their products. An upload keeps a file and changes
-// no product, so it needs no approval: an approval per image would mean hundreds of them for one catalog. The products
-// change only through save_products, which is approved.
+// An upload keeps a file and changes no product, so it needs no approval (one per image would mean hundreds per
+// catalog); the products change only through save_products, which is approved.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
 public class ProductImageTools(CatalogAccess access, ProductImageUploads uploads)

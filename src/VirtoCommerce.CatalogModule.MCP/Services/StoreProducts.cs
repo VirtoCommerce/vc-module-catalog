@@ -14,12 +14,9 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The products a user works on in a store, found by SKU or by id, each one checked on its own catalog as the products API
-// checks it. A SKU is unique in its physical catalog only, so a store that sells from several catalogs may hold it twice.
+// A SKU is unique in its physical catalog only, so a store that sells from several catalogs may hold it twice.
 public class StoreProducts(CatalogAccess access, IProductSearchService productSearchService, IItemService itemService)
 {
-    // The user's products of the store with the SKUs, variations included, by SKU as each product holds it: one per catalog
-    // that has it. A SKU of a catalog the user may not read is not found.
     public virtual async Task<IList<CatalogProduct>> FindBySkusAsync(ClaimsPrincipal user, CatalogStoreView view, IList<string> skus, string responseGroup)
     {
         var codes = (skus ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -29,7 +26,7 @@ public class StoreProducts(CatalogAccess access, IProductSearchService productSe
             return [];
         }
 
-        // The products' own catalogs are the ones the user may read products of (CatalogAccess.GetStoreViewAsync).
+        // ReadableCatalogs hold the catalogs whose products the user may read, so no product needs a check of its own.
         var criteria = AbstractTypeFactory<ProductSearchCriteria>.TryCreateInstance();
         criteria.CatalogIds = view.ReadableCatalogs.Select(x => x.Id).ToArray();
         criteria.Skus = codes;
@@ -41,8 +38,7 @@ public class StoreProducts(CatalogAccess access, IProductSearchService productSe
         return (await productSearchService.SearchAsync(criteria)).Results;
     }
 
-    // One product of the store by its SKU, or by its id when two catalogs of the store hold the SKU. Refused when the user
-    // may not work on it, with the words of an unknown SKU.
+    // By id when two catalogs hold the SKU; one the user may not work on is refused as an unknown SKU.
     public virtual async Task<CatalogProduct> GetAsync(ClaimsPrincipal user, CatalogStoreView view, string skuOrId, string responseGroup)
     {
         if (string.IsNullOrWhiteSpace(skuOrId))
@@ -77,9 +73,8 @@ public class StoreProducts(CatalogAccess access, IProductSearchService productSe
         throw new McpException(GetUnknownSkuText(view, value));
     }
 
-    // The products of the ids, as the search index lists them, that the user may read, in the order of the ids. Each one is
-    // checked on its own catalog: the index lists a product under the catalogs that link it, and a link saved through the
-    // API may name a target catalog that its target category is not in, which the walk of the store's catalogs misses.
+    // Each checked on its own catalog: the index lists a product under the catalogs that link it, and a link saved
+    // through the API may name a target catalog its category is not in, which the walk of the store's catalogs misses.
     public virtual async Task<IList<CatalogProduct>> LoadReadableAsync(ClaimsPrincipal user, IList<string> ids, string responseGroup)
     {
         if (ids.IsNullOrEmpty())

@@ -8,11 +8,9 @@ using VirtoCommerce.Platform.Data.Infrastructure;
 
 namespace VirtoCommerce.CatalogModule.MCP.Services;
 
-// The variations of products, read from the database in one query: a deletion takes them with their product, and a
-// change of a product's state leaves them as they are, which the answer says.
 public class ProductVariations(Func<ICatalogRepository> repositoryFactory)
 {
-    // The ids of each product's variations, by product id; a product without variations is left out.
+    // A product without variations is left out.
     public virtual async Task<IDictionary<string, IList<string>>> GetIdsByProductAsync(IList<string> productIds)
     {
         var result = new Dictionary<string, IList<string>>(StringComparer.OrdinalIgnoreCase);

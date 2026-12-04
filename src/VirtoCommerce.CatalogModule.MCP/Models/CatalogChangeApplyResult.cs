@@ -2,8 +2,7 @@ using System.Collections.Generic;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
 
-// What applying a plan did: every change applied, or the ones applied before the change that failed. Nothing is rolled
-// back.
+// Every change applied, or the ones applied before the change that failed: nothing is rolled back.
 public class CatalogChangeApplyResult
 {
     public IList<CatalogPlannedChange> Applied { get; set; } = [];
