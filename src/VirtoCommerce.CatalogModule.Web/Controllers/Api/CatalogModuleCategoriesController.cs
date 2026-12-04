@@ -1,14 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.JsonPatch;
 using Microsoft.AspNetCore.Mvc;
-using VirtoCommerce.CatalogModule.Core;
-using VirtoCommerce.CatalogModule.Core.Extensions;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.Jobs;
@@ -162,23 +159,11 @@ namespace VirtoCommerce.CatalogModule.Web.Controllers.Api
         {
             var categoryExists = await CategoryExistsAsync(category);
 
-            if (!categoryExists)
+            //Ensure that new category has SeoInfo
+            if (!categoryExists && category.SeoInfos.IsNullOrEmpty())
             {
-                //Ensure that new category has SeoInfo
-                if (category.SeoInfos == null || !category.SeoInfos.Any())
-                {
-                    var slugUrl = category.Name.GenerateSlug();
-                    if (!slugUrl.IsNullOrEmpty())
-                    {
-                        var catalog = await catalogService.GetNoCloneAsync(category.CatalogId);
-                        var defaultLanguage = catalog?.Languages.First(x => x.IsDefault).LanguageCode;
-                        var seoInfo = AbstractTypeFactory<SeoInfo>.TryCreateInstance();
-                        seoInfo.LanguageCode = defaultLanguage;
-                        seoInfo.SemanticUrl = slugUrl;
-                        seoInfo.PageTitle = category.Name.SoftTruncate(ModuleConstants.MaxSEOTitleLength);
-                        category.SeoInfos = [seoInfo];
-                    }
-                }
+                var catalog = await catalogService.GetNoCloneAsync(category.CatalogId);
+                AbstractTypeFactory<CatalogSeoInfoDefaults>.TryCreateInstance().EnsureSeoInfo(category, catalog);
             }
 
             var permission = categoryExists

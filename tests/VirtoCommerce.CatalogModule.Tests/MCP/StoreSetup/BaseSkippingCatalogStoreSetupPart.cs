@@ -2,6 +2,7 @@ using System.Threading.Tasks;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
 using VirtoCommerce.StoreModule.Core.Model;
@@ -17,8 +18,9 @@ public class BaseSkippingCatalogStoreSetupPart(
     ICatalogSearchService catalogSearchService,
     IStoreService storeService,
     IStoreSearchService storeSearchService,
-    IStoreSetupFindings setupFindings)
-    : CatalogStoreSetupPart(catalogService, catalogSearchService, storeService, storeSearchService, setupFindings)
+    IStoreSetupFindings setupFindings,
+    StorefrontProductIndex storefrontIndex)
+    : CatalogStoreSetupPart(catalogService, catalogSearchService, storeService, storeSearchService, setupFindings, storefrontIndex)
 {
     protected override bool PlanNewCatalog(CatalogStoreSetupPlan plan, Store store, string name, string row)
     {
