@@ -10,11 +10,11 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 namespace VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 
 // Catalog's filtering part of a store's setup, the back office's Filtering properties: the storefront's filters, the
-// sidebar of its category and search pages (CatalogStoreSetupFilters). A part of its own, as the back office keeps the filters behind permissions of their own: a
-// part has one read permission, and its state has no user, so the catalog part could not ask for them. Store plans and
-// applies its own parts first and the others by name, so this part follows the catalog part and sees the store as that
-// part leaves it: the filters are checked against the catalog the same call gives the store, and saved after it. Catalog
-// registers this part in its Module.Initialize with AddStoreSetupPart.
+// sidebar of its category and search pages (CatalogStoreSetupFilters). A part of its own, as the back office keeps the
+// filters behind permissions of their own: a part has one read permission, and its state has no user, so the catalog
+// part could not ask for them. Store plans and applies its own parts first and the others by name, so this part follows
+// the catalog part and sees the store as that part leaves it: the filters are checked against the catalog the same call
+// gives the store, and saved after it. Catalog registers this part in its Module.Initialize with AddStoreSetupPart.
 public class CatalogStoreSetupFiltersPart(CatalogStoreSetupFilters storeFilters)
     : IStoreSetupState, IStoreSetupSection
 {
