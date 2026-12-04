@@ -212,6 +212,28 @@ public class CatalogToolsAccessTests
         AssertNoLeak(result);
     }
 
+    // A category found by its id is named by the path the user may read, as a product's: B may not read V's categories, so
+    // the window names X's Laser by its path in X; with catalog:categories:read on V too, by its path in V.
+    [Fact]
+    public async Task FindProductsNotForSale_ACategoryFoundByItsId_IsNamedByThePathTheUserMayRead()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        var readerOfV = McpTestUser.Create("manager-of-x-reading-v").WithPermissions("catalog:access", "store:read")
+            .WithScopedPermission("catalog:read", CatalogScope, CatalogX)
+            .WithScopedPermission("catalog:products:read", CatalogScope, CatalogX)
+            .WithScopedPermission("catalog:categories:read", CatalogScope, CatalogX, CatalogV);
+
+        // Act
+        var managerOfX = await CallAsync(harness, ManagerOf(CatalogX), "find_products_not_for_sale", new { store_id = StoreV, category = LaserX });
+        var withV = await CallAsync(harness, readerOfV, "find_products_not_for_sale", new { store_id = StoreV, category = LaserX });
+
+        // Assert
+        Assert.Equal("Products 1 to 1 of 1 in 'Printers > Laser', most recently changed first.", managerOfX.EnsureSucceeded().Json.GetProperty("checked").GetString());
+        Assert.DoesNotContain("Office >", managerOfX.Text);
+        Assert.Equal("Products 1 to 1 of 1 in 'Office > Printers > Laser', most recently changed first.", withV.EnsureSucceeded().Json.GetProperty("checked").GetString());
+    }
+
     [Fact]
     public async Task FindProductsNotForSale_ManagerOfX_GetsTheAnswerOfAnUnknownSkuForASkuOfY()
     {

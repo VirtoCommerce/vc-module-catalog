@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ModelContextProtocol;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
+using VirtoCommerce.CatalogModule.Core.Outlines;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
@@ -167,21 +168,35 @@ public class CatalogTree(
             return null;
         }
 
-        var outline = category.Outlines?.FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(catalog.Id) == true);
+        var outline = GetOutline(category, catalog.Id);
 
         if (outline == null)
         {
             return null;
         }
 
-        var items = outline.Items.ToList();
         var node = AbstractTypeFactory<CatalogTreeNode>.TryCreateInstance();
         node.Category = category;
-        node.OutlineIds = items.Select(x => x.Id).ToList();
-        node.Path = string.Join(PathSeparator, items.Skip(1).Select(x => x.Name));
+        node.OutlineIds = outline.Items.Select(x => x.Id).ToList();
+        node.Path = await GetReadablePathAsync(user, catalog, category, outline);
         node.IsLinked = !category.CatalogId.EqualsIgnoreCase(catalog.Id);
 
         return node;
+    }
+
+    // As a product's path: one in a catalog whose categories the user may not read gives way to the one in the category's
+    // own catalog, which the user may read, as they read the category.
+    protected virtual async Task<string> GetReadablePathAsync(ClaimsPrincipal user, Catalog catalog, Category category, Outline outline)
+    {
+        var isReadable = category.CatalogId.EqualsIgnoreCase(catalog.Id) || (await access.GetCategoryReadableCatalogIdsAsync(user, [catalog.Id])).Count > 0;
+        var shown = isReadable ? outline : GetOutline(category, category.CatalogId);
+
+        return shown == null ? null : string.Join(PathSeparator, shown.Items.Skip(1).Select(x => x.Name));
+    }
+
+    protected virtual Outline GetOutline(Category category, string catalogId)
+    {
+        return category.Outlines?.FirstOrDefault(x => x.Items?.FirstOrDefault()?.Id.EqualsIgnoreCase(catalogId) == true);
     }
 
     // A name two categories of a level share is refused with their ids, or only their count in an approved run.

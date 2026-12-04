@@ -1218,6 +1218,31 @@ public class ProductSaveToolsTests
         Assert.DoesNotContain("Office >", json.GetRawText());
     }
 
+    // A category found by its id shows the path the user may read, by the rule of a product's path: X's Laser is in V under
+    // V's own Office, so a user who may not read V's categories moves the product to the path in X, and sees no name of V
+    // in the move or in the counts; with catalog:categories:read on V too, the path in the store's catalog.
+    [Fact]
+    public async Task SaveProducts_ACategoryFoundByItsId_ShowsThePathTheUserMayRead()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+        object[] rows = [new { sku = "X-200", category = LaserX }];
+        var readerOfV = ProductManagerOf(CatalogX).WithScopedPermission("catalog:categories:read", CatalogScope, CatalogV);
+
+        // Act
+        var managerOfX = await SaveAsync(harness, ProductManagerOf(CatalogX), StoreV, rows);
+        var withV = await SaveAsync(harness, readerOfV, StoreV, rows);
+
+        // Assert
+        var json = managerOfX.EnsureSucceeded().Json;
+        Assert.Equal("Updates 1 product. By category: Printers > Laser 1.", GetText(json, "summary"));
+        Assert.Equal(["category: Printers -> Printers > Laser"], GetChanges(json.GetProperty("rows")[0]));
+        Assert.DoesNotContain("Office >", json.GetRawText());
+        var withVJson = withV.EnsureSucceeded().Json;
+        Assert.Equal("Updates 1 product. By category: Office > Printers > Laser 1.", GetText(withVJson, "summary"));
+        Assert.Equal(["category: Office > Printers -> Office > Printers > Laser"], GetChanges(withVJson.GetProperty("rows")[0]));
+    }
+
     // An existing product keeps its parent: that changes in the back office.
     [Fact]
     public async Task SaveProducts_ANewParentOfAnExistingProduct_IsRefused()
