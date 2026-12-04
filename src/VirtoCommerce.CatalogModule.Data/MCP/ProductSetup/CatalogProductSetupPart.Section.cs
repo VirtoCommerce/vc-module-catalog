@@ -98,7 +98,7 @@ public partial class CatalogProductSetupPart
 
     // newReviewType: the review type of a new description (GetNewReviewTypeAsync).
     protected virtual void PlanProduct(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
-        IDictionary<string, IList<PropertyDictionaryItem>> dictionaryItems, string newReviewType)
+        IDictionary<string, PropertyDictionaryValues> dictionaryItems, string newReviewType)
     {
         var product = row.Product;
 
@@ -281,7 +281,7 @@ public partial class CatalogProductSetupPart
     // property's type; a dictionary value matched by its alias or one of its values; null removes the values; a property
     // with several values takes its complete list.
     protected virtual void PlanProperties(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
-        IDictionary<string, IList<PropertyDictionaryItem>> dictionaryItems)
+        IDictionary<string, PropertyDictionaryValues> dictionaryItems)
     {
         if (section.Properties == null)
         {
@@ -302,7 +302,7 @@ public partial class CatalogProductSetupPart
             }
 
             dictionaryItems.TryGetValue(property.Id ?? string.Empty, out var items);
-            var values = ConvertValues(property, value, items ?? [], language, out var error);
+            var values = ConvertValues(property, value, items ?? AbstractTypeFactory<PropertyDictionaryValues>.TryCreateInstance(), language, out var error);
             if (error != null)
             {
                 plan.Errors.Add(error);
@@ -338,7 +338,7 @@ public partial class CatalogProductSetupPart
         }
     }
 
-    protected virtual IList<PropertyValue> ConvertValues(Property property, object value, IList<PropertyDictionaryItem> items, string language, out string error)
+    protected virtual IList<PropertyValue> ConvertValues(Property property, object value, PropertyDictionaryValues items, string language, out string error)
     {
         error = null;
         var element = value is JsonElement json ? json : JsonSerializer.SerializeToElement(value);
@@ -462,18 +462,17 @@ public partial class CatalogProductSetupPart
             : null;
     }
 
-    protected virtual PropertyValue GetDictionaryValue(Property property, JsonElement element, IList<PropertyDictionaryItem> items, out string error)
+    protected virtual PropertyValue GetDictionaryValue(Property property, JsonElement element, PropertyDictionaryValues items, out string error)
     {
         error = null;
         var text = GetText(element);
-        var item = items.FirstOrDefault(x => x.Alias.EqualsIgnoreCase(text)) ??
-            items.FirstOrDefault(x => (x.LocalizedValues ?? []).Any(v => v.Value.EqualsIgnoreCase(text)));
+        var item = items.Find(text);
         var value = AbstractTypeFactory<PropertyValue>.TryCreateInstance();
 
         if (item == null)
         {
-            var listed = McpShortening.ShortenList(items).Select(x => x.Alias).ToList();
-            var more = items.Count > listed.Count ? $" and {items.Count - listed.Count} more" : string.Empty;
+            var listed = McpShortening.ShortenList(items.Items).Select(x => x.Alias).ToList();
+            var more = items.Items.Count > listed.Count ? $" and {items.Items.Count - listed.Count} more" : string.Empty;
             error = $"'{text}' is not a value of property '{property.Name}'. Its values: {string.Join(", ", listed)}{more}.";
             return value;
         }
@@ -579,8 +578,9 @@ public partial class CatalogProductSetupPart
         return !row.IsNewProduct && row.Category != null && !row.Category.Id.EqualsIgnoreCase(row.Product.CategoryId);
     }
 
-    // The dictionary values of the dictionary properties the rows set, in one search.
-    protected virtual async Task<IDictionary<string, IList<PropertyDictionaryItem>>> GetDictionaryItemsAsync(IList<ProductSetupRow> rows)
+    // The dictionary values of the dictionary properties the rows set, in one search, by property id: each property's values
+    // loaded once for the plan, which finds every row's value in them (PropertyDictionaryValues).
+    protected virtual async Task<IDictionary<string, PropertyDictionaryValues>> GetDictionaryItemsAsync(IList<ProductSetupRow> rows)
     {
         var propertyIds = rows
             .Where(x => x.GetSection(Name) is CatalogProductSection { Properties: not null })
@@ -592,7 +592,7 @@ public partial class CatalogProductSetupPart
 
         if (propertyIds.Count == 0)
         {
-            return new Dictionary<string, IList<PropertyDictionaryItem>>();
+            return new Dictionary<string, PropertyDictionaryValues>();
         }
 
         var criteria = AbstractTypeFactory<PropertyDictionaryItemSearchCriteria>.TryCreateInstance();
@@ -603,7 +603,7 @@ public partial class CatalogProductSetupPart
 
         return items
             .GroupBy(x => x.PropertyId, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(x => x.Key, x => (IList<PropertyDictionaryItem>)x.ToList(), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(x => x.Key, x => AbstractTypeFactory<PropertyDictionaryValues>.TryCreateInstance().Load(x.ToList()), StringComparer.OrdinalIgnoreCase);
     }
 
     protected virtual async Task<IDictionary<string, Catalog>> GetCatalogsAsync(ProductSetupContext context, IList<ProductSetupRow> rows)

@@ -737,6 +737,33 @@ public class ProductSaveToolsTests
             context.ResultsAtReports.Select(x => x.ValueKind == JsonValueKind.Object ? Count(x, "created_count") : 0));
     }
 
+    // A dictionary value is found by its alias, else by one of its localized values, ignoring case: an alias wins over
+    // another value's localized value, and of several values the first in the dictionary's order.
+    [Fact]
+    public async Task SaveProducts_ADictionaryValue_IsFoundByItsAlias_ElseByALocalizedValue()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Properties.Add(CreateProperty("p-color", "color", PropertyValueType.ShortText, dictionary: true));
+        data.DictionaryItems.AddRange(
+        [
+            new PropertyDictionaryItem { Id = "c-black", PropertyId = "p-color", Alias = "Black", SortOrder = 0, LocalizedValues = [new PropertyDictionaryItemLocalizedValue { LanguageCode = "fr-FR", Value = "Noir" }] },
+            new PropertyDictionaryItem { Id = "c-noir", PropertyId = "p-color", Alias = "Noir", SortOrder = 1 },
+            new PropertyDictionaryItem { Id = "c-charcoal", PropertyId = "p-color", Alias = "Charcoal", SortOrder = 2, LocalizedValues = [new PropertyDictionaryItemLocalizedValue { LanguageCode = "en-US", Value = "Dark grey" }] },
+            new PropertyDictionaryItem { Id = "c-graphite", PropertyId = "p-color", Alias = "Graphite", SortOrder = 3, LocalizedValues = [new PropertyDictionaryItemLocalizedValue { LanguageCode = "en-US", Value = "Dark Grey" }] },
+        ]);
+        await using var harness = CreateHarness(data);
+        object[] rows = [new { sku = "X-100", properties = new { color = "noir" } }, new { sku = "X-200", properties = new { color = "DARK GREY" } }];
+
+        // Act
+        var result = await SaveAsync(harness, ProductManager(), StoreX, rows);
+
+        // Assert
+        var json = result.EnsureSucceeded().Json;
+        Assert.Equal(["properties.color: -> Noir"], GetChanges(json.GetProperty("rows")[0]));
+        Assert.Equal(["properties.color: -> Charcoal"], GetChanges(json.GetProperty("rows")[1]));
+    }
+
     // Properties by name: converted to their type; a dictionary value by its alias, ignoring case.
     [Fact]
     public async Task SaveProducts_Properties_AreSetByNameAndType()

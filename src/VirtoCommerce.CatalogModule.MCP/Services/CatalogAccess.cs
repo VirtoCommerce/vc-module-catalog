@@ -138,6 +138,23 @@ public class CatalogAccess(
         return result.Succeeded;
     }
 
+    // Gate 2 for an object with a catalog id, such as a product or a category, decided once per catalog and permission:
+    // the catalog handler decides such an object by its catalog id alone, and the platform's base handler by the user's
+    // grants alone, so the decisions of one call, kept in decisions, serve every object of a catalog.
+    public virtual async Task<bool> IsAllowedAsync(ClaimsPrincipal user, IHasCatalogId resource, string permission,
+        IDictionary<(string CatalogId, string Permission), bool> decisions)
+    {
+        var key = (resource.CatalogId, permission);
+
+        if (!decisions.TryGetValue(key, out var allowed))
+        {
+            allowed = await IsAllowedAsync(user, resource, permission);
+            decisions[key] = allowed;
+        }
+
+        return allowed;
+    }
+
     // refusal: a text that names only what the user sent.
     public virtual async Task EnsureAllowedAsync(ClaimsPrincipal user, object resource, string permission, string refusal)
     {
@@ -147,15 +164,17 @@ public class CatalogAccess(
         }
     }
 
-    // The objects of a list that the user may work on with the permission, each checked on its own catalog.
+    // The objects of a list that the user may work on with the permission, each checked on its own catalog, once per
+    // catalog.
     public virtual async Task<IList<T>> FilterAllowedAsync<T>(ClaimsPrincipal user, IEnumerable<T> items, string permission)
         where T : IHasCatalogId
     {
         var result = new List<T>();
+        var decisions = new Dictionary<(string CatalogId, string Permission), bool>();
 
         foreach (var item in items ?? [])
         {
-            if (await IsAllowedAsync(user, item, permission))
+            if (await IsAllowedAsync(user, item, permission, decisions))
             {
                 result.Add(item);
             }

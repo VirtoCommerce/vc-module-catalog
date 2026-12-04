@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
@@ -35,4 +36,9 @@ public class CatalogStoreView
     // Index figures over the readable catalogs are exact: no product of a readable catalog is also linked into a catalog
     // the user may not read, which the index queries would leave out.
     public bool IndexFiguresExact { get; set; } = true;
+
+    // The categories product rows named, by path or id, as ProductRowResolver resolved them for the view's user: the
+    // batches of a job run take them instead of walking the tree again, as they take the store's catalogs. A view serves
+    // one call or one job run, and in it one kind of run, a dry run or an approved one, whose wording its refusals keep.
+    public IDictionary<string, ResolvedCategory> ResolvedCategories { get; set; } = new Dictionary<string, ResolvedCategory>(StringComparer.OrdinalIgnoreCase);
 }

@@ -33,7 +33,6 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
         RefuseRepeatedSkus(rows);
 
         var products = await FindProductsAsync(user, view, rows);
-        var categories = new Dictionary<string, ResolvedCategory>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in rows.Where(x => !x.IsRefused))
         {
@@ -48,7 +47,10 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
                 continue;
             }
 
-            var category = string.IsNullOrWhiteSpace(section.Category) ? null : await ResolveCategoryAsync(user, view, section.Category.Trim(), categories, isApprovedRun);
+            // Each category once for the view, as the batches of a job run share it.
+            var category = string.IsNullOrWhiteSpace(section.Category)
+                ? null
+                : await ResolveCategoryAsync(user, view, section.Category.Trim(), view.ResolvedCategories, isApprovedRun);
             if (category?.Error != null)
             {
                 row.Errors.Add(category.Error);
@@ -361,12 +363,15 @@ public class ProductRowResolver(CatalogAccess access, CatalogTree tree, StorePro
 
     // The product permission of each row, on the product's own catalog: catalog:products:create for a new product,
     // catalog:products:update for an existing one (each falls back to the catalog permission, as the API checks them).
+    // Each is decided once per catalog.
     protected virtual async Task CheckPermissionsAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows, bool isApprovedRun)
     {
+        var decisions = new Dictionary<(string CatalogId, string Permission), bool>();
+
         foreach (var row in rows.Where(x => !x.IsRefused && x.Product != null))
         {
             var permission = row.IsNewProduct ? CatalogPermissions.ProductsCreate : CatalogPermissions.ProductsUpdate;
-            if (!await access.IsAllowedAsync(user, row.Product, permission))
+            if (!await access.IsAllowedAsync(user, row.Product, permission, decisions))
             {
                 row.Errors.Add(isApprovedRun
                     ? $"The user who runs the change has no {permission} permission for the catalog of SKU '{row.Sku}'."

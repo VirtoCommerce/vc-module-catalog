@@ -256,12 +256,14 @@ public class ProductActionPlanner(
         return null;
     }
 
-    // The action's permission on each product's own catalog, as the products API checks it.
+    // The action's permission on each product's own catalog, as the products API checks it, decided once per catalog.
     protected virtual async Task CheckPermissionsAsync(ClaimsPrincipal user, IList<ProductSetupRow> rows, string permission, bool isApprovedRun)
     {
+        var decisions = new Dictionary<(string CatalogId, string Permission), bool>();
+
         foreach (var row in rows.Where(x => !x.IsRefused))
         {
-            if (!await access.IsAllowedAsync(user, row.Product, permission))
+            if (!await access.IsAllowedAsync(user, row.Product, permission, decisions))
             {
                 row.Errors.Add(isApprovedRun
                     ? $"The user who runs the change has no {permission} permission for the catalog of SKU '{row.Sku}'."
