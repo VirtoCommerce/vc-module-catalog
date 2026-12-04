@@ -252,7 +252,7 @@ public static class CatalogToolsTestContext
         services.AddSingleton(CreateDictionaryItemService(data));
         services.AddSingleton(CreateDictionaryItemSearchService(data));
         services.AddSingleton<Func<ICatalogRepository>>(() => CreateRepository(data));
-        services.AddSingleton(CreateSettingsManager(eventIndexing, scheduledIndexing));
+        services.AddSingleton(CreateSettingsManager(data, eventIndexing, scheduledIndexing));
         services.AddSingleton<IOptions<SearchOptions>>(_ => Options.Create(new SearchOptions { Provider = data.SearchProvider }));
 
         // The platform's own checks and the mover REST's move uses, over the doubles.
@@ -729,9 +729,14 @@ public static class CatalogToolsTestContext
         return repository.Object;
     }
 
-    private static ISettingsManager CreateSettingsManager(bool eventIndexing, bool scheduledIndexing)
+    // The settings the tools read; the review types as the platform serves a dictionary setting: the saved list, else the
+    // setting's built-in one.
+    private static ISettingsManager CreateSettingsManager(CatalogToolsTestData data, bool eventIndexing, bool scheduledIndexing)
     {
         var settingsManager = new Mock<ISettingsManager>();
+        settingsManager
+            .Setup(x => x.GetObjectSettingAsync(CatalogSettings.General.EditorialReviewTypes.Name, null, null))
+            .ReturnsAsync(() => new ObjectSettingEntry(CatalogSettings.General.EditorialReviewTypes) { AllowedValues = data.ReviewTypes ?? CatalogSettings.General.EditorialReviewTypes.AllowedValues });
         settingsManager
             .Setup(x => x.GetObjectSettingAsync(CatalogSettings.General.EventBasedIndexation.Name, null, null))
             .ReturnsAsync(new ObjectSettingEntry(CatalogSettings.General.EventBasedIndexation) { Value = eventIndexing });

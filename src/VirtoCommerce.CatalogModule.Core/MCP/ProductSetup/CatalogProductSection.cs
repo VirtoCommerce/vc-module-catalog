@@ -19,10 +19,11 @@ public class CatalogProductSection
     [Description("SKU of the product this one is a variation of, in the same catalog; null for a product.")]
     public string ParentSku { get; set; }
 
-    [Description("Description in the store's default language.")]
+    [Description("Description in the store's default language, the one the storefront shows: a new one takes the first review " +
+        "type of the installation.")]
     public string Description { get; set; }
 
-    [Description("Descriptions in the store's other languages, by language code, such as de-DE.")]
+    [Description("Descriptions in the store's other languages, by language code, such as de-DE, the ones the storefront shows.")]
     public IDictionary<string, string> Descriptions { get; set; }
 
     [Description("Property values by property name: a text, a number, true or false, a date, or a list for a property " +

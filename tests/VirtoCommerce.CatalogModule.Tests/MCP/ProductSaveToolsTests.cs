@@ -1085,6 +1085,59 @@ public class ProductSaveToolsTests
         Assert.Equal(1, Count(context.Result, "updated_count"));
     }
 
+    // A description changes the one the storefront shows in its language, in place: the FullReview, else the one there is.
+    // A product without one gets one of the installation's first review type: the saved list's, else the built-in list's.
+    [Theory]
+    [InlineData("QuickReview:Quick.|FullReview:Full.", null, "Full.", "FullReview:New.|QuickReview:Quick.")]
+    [InlineData("QuickReview:Quick.", null, "Quick.", "QuickReview:New.")]
+    [InlineData("", null, "", "QuickReview:New.")]
+    [InlineData("", "FullReview,QuickReview", "", "FullReview:New.")]
+    public async Task SaveProducts_ADescription_ChangesTheOneTheStorefrontShows_OrAddsOneOfTheFirstReviewType(string reviews, string savedTypes, string from,
+        string saved)
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager(), ReviewTypes = savedTypes?.Split(',') };
+        data.GetProduct(LaserPrinter).Reviews = reviews.Split('|', StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => new EditorialReview { LanguageCode = "en-US", ReviewType = x.Split(':')[0], Content = x.Split(':')[1] })
+            .ToList();
+        await using var harness = CreateHarness(data);
+        object[] rows = [new { sku = "X-100", description = "New." }];
+
+        // Act
+        var dryRun = await SaveAsync(harness, ProductManager(), StoreX, rows);
+        await RunJobAsync(data, rows);
+
+        // Assert
+        Assert.Equal([$"description (en-US): {from} -> New.".Replace(":  ->", ": ->")], GetChanges(dryRun.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal(saved, string.Join("|", data.GetProduct(LaserPrinter).Reviews.Select(x => $"{x.ReviewType}:{x.Content}").Order()));
+    }
+
+    // When the storefront would show another description in the language than a row leaves, the preview says so: one
+    // without a language of the type it shows first, or another one of the language that a removal leaves.
+    [Theory]
+    [InlineData("FullReview:Full.|QuickReview:Quick.", "",
+        "SKU 'X-100': in en-US the storefront goes on showing its QuickReview description after this row removes one; the back office removes that one.")]
+    [InlineData("FullReview:For every language.:", "New.",
+        "SKU 'X-100': in en-US the storefront shows its FullReview description without a language instead of the one this row sets; the back office changes that one.")]
+    [InlineData("FullReview:Full.", "New.", null)]
+    public async Task SaveProducts_ADescriptionTheStorefrontWouldNotShow_IsWarnedAbout(string reviews, string description, string warning)
+    {
+        // Arrange: a review "type:content:" has no language
+        var data = new CatalogToolsTestData();
+        data.GetProduct(LaserPrinter).Reviews = reviews.Split('|')
+            .Select(x => x.Split(':'))
+            .Select(x => new EditorialReview { ReviewType = x[0], Content = x[1], LanguageCode = x.Length > 2 ? null : "en-US" })
+            .ToList();
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await SaveAsync(harness, ProductManager(), StoreX, [new { sku = "X-100", description }]);
+
+        // Assert
+        var warnings = GetTexts(result.EnsureSucceeded().Json, "warnings").Where(x => x.Contains("storefront", StringComparison.Ordinal)).ToList();
+        Assert.Equal(warning == null ? [] : [warning], warnings);
+    }
+
     // A new category moves the product within its catalog, as the REST move does.
     [Fact]
     public async Task Job_ANewCategory_MovesTheProduct()

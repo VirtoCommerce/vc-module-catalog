@@ -89,6 +89,10 @@ public class CatalogToolsTestData
     // The search provider the installation is configured with.
     public string SearchProvider { get; set; } = "Lucene";
 
+    // The review types the installation saved (Catalog.EditorialReviewTypes); null: none saved, so the setting's built-in
+    // list applies.
+    public object[] ReviewTypes { get; set; }
+
     // Names whose save fails, as a database error would.
     public HashSet<string> FailingSaves { get; } = new(StringComparer.OrdinalIgnoreCase);
 

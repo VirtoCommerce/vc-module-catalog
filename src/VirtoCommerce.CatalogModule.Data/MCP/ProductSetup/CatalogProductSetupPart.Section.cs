@@ -12,7 +12,6 @@ using VirtoCommerce.CatalogModule.Core.Services;
 using VirtoCommerce.MCP.Core;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
-using CatalogSettings = VirtoCommerce.CatalogModule.Core.ModuleConstants.Settings;
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 
@@ -32,6 +31,7 @@ public partial class CatalogProductSetupPart
     public virtual async Task<IList<McpSetupPartPlan>> PlanAsync(ProductSetupContext context, IList<ProductSetupRow> rows)
     {
         var dictionaryItems = await GetDictionaryItemsAsync(rows);
+        var newReviewType = await GetNewReviewTypeAsync();
         var result = new List<McpSetupPartPlan>();
 
         foreach (var row in rows)
@@ -42,7 +42,7 @@ public partial class CatalogProductSetupPart
 
             if (row.GetSection(Name) is CatalogProductSection section)
             {
-                PlanProduct(context, row, section, plan, dictionaryItems);
+                PlanProduct(context, row, section, plan, dictionaryItems, newReviewType);
             }
 
             // The part saves a new product and one the row changes (ApplyAsync), and no refused row: only those meet the
@@ -96,8 +96,9 @@ public partial class CatalogProductSetupPart
         }
     }
 
+    // newReviewType: the review type of a new description (GetNewReviewTypeAsync).
     protected virtual void PlanProduct(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
-        IDictionary<string, IList<PropertyDictionaryItem>> dictionaryItems)
+        IDictionary<string, IList<PropertyDictionaryItem>> dictionaryItems, string newReviewType)
     {
         var product = row.Product;
 
@@ -120,7 +121,7 @@ public partial class CatalogProductSetupPart
         PlanFlag(plan, "active", product.IsActive, section.Active, x => product.IsActive = x);
         PlanFlag(plan, "buyable", product.IsBuyable, section.Buyable, x => product.IsBuyable = x);
         PlanFlag(plan, "track_inventory", product.TrackInventory, section.TrackInventory, x => product.TrackInventory = x);
-        PlanDescriptions(context, row, section, plan);
+        PlanDescriptions(context, row, section, plan, newReviewType);
         PlanProperties(context, row, section, plan, dictionaryItems);
         PlanImages(row, section, plan);
     }
@@ -187,9 +188,11 @@ public partial class CatalogProductSetupPart
         set(value);
     }
 
-    // description: the store's default language; descriptions: the languages they name. An empty text removes the
-    // description of its language.
-    protected virtual void PlanDescriptions(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan)
+    // description: the store's default language; descriptions: the languages they name. A text changes the description of
+    // its language that the storefront shows (GetLanguageReview), or adds one of the type newReviewType; an empty text
+    // removes it. When the storefront would then show another description in the language, the plan warns.
+    protected virtual void PlanDescriptions(ProductSetupContext context, ProductSetupRow row, CatalogProductSection section, McpSetupPartPlan plan,
+        string newReviewType)
     {
         var texts = new List<(string Language, string Text)>();
         var defaultLanguage = context.Store?.DefaultLanguage;
@@ -209,20 +212,21 @@ public partial class CatalogProductSetupPart
                 continue;
             }
 
-            var from = GetDescription(row.Product, language, orWithoutLanguage: false);
+            var from = GetLanguageReview(row.Product, language)?.Content;
             var to = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
             // Whole texts: two descriptions that differ after their first characters are a change. A preview cuts them.
             plan.AddChange($"description ({language})", from, to);
-            SetDescription(row.Product, language, to);
+            SetDescription(row.Product, language, to, newReviewType);
+            AddShownDescriptionWarning(row, language, to, plan);
         }
     }
 
-    protected virtual void SetDescription(CatalogProduct product, string language, string text)
+    // The language's description (GetLanguageReview) changed in place, or a new one of the type newReviewType; null removes
+    // it.
+    protected virtual void SetDescription(CatalogProduct product, string language, string text, string newReviewType)
     {
-        var reviewType = CatalogSettings.General.EditorialReviewTypes.DefaultValue?.ToString();
         product.Reviews ??= [];
-        var review = product.Reviews.FirstOrDefault(x => x.LanguageCode.EqualsIgnoreCase(language) &&
-            (string.IsNullOrEmpty(x.ReviewType) || x.ReviewType.EqualsIgnoreCase(reviewType)));
+        var review = GetLanguageReview(product, language);
 
         if (text == null)
         {
@@ -239,11 +243,38 @@ public partial class CatalogProductSetupPart
         {
             review = AbstractTypeFactory<EditorialReview>.TryCreateInstance();
             review.LanguageCode = language;
-            review.ReviewType = reviewType;
+            review.ReviewType = newReviewType;
             product.Reviews.Add(review);
         }
 
         review.Content = text;
+    }
+
+    // The description of the language that a row changes: the one the storefront shows among the product's descriptions in
+    // the language (GetStorefrontReview), so a row changes what customers see there; null when none is in the language. A
+    // description without a language is left as it is: it serves every language.
+    protected virtual EditorialReview GetLanguageReview(CatalogProduct product, string language)
+    {
+        return GetStorefrontReview((product.Reviews ?? []).Where(x => x.LanguageCode.EqualsIgnoreCase(language)).ToList(), language);
+    }
+
+    // Warns when the storefront would show another description in the language than the row leaves there: one without a
+    // language of the type it shows first, or another one of the language that a removal leaves.
+    protected virtual void AddShownDescriptionWarning(ProductSetupRow row, string language, string text, McpSetupPartPlan plan)
+    {
+        var shown = GetStorefrontReview(row.Product.Reviews ?? [], language);
+
+        if (shown == null || shown.Content.EmptyToNull() == text)
+        {
+            return;
+        }
+
+        var kind = (string.IsNullOrEmpty(shown.ReviewType) ? "description" : $"{shown.ReviewType} description") +
+            (shown.LanguageCode == null ? " without a language" : string.Empty);
+
+        plan.Warnings.Add(text == null
+            ? $"SKU '{row.Sku}': in {language} the storefront goes on showing its {kind} after this row removes one; the back office removes that one."
+            : $"SKU '{row.Sku}': in {language} the storefront shows its {kind} instead of the one this row sets; the back office changes that one.");
     }
 
     // Properties by name among the product's own ones (a variation's variation ones too): each value converted to the

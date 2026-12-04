@@ -16,6 +16,7 @@ using VirtoCommerce.CatalogModule.Data.Repositories;
 using VirtoCommerce.CatalogModule.Data.Services;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.Platform.Data.Infrastructure;
 using CatalogSettings = VirtoCommerce.CatalogModule.Core.ModuleConstants.Settings;
 
@@ -39,10 +40,15 @@ public partial class CatalogProductSetupPart(
     ProductImagePaths imagePaths,
     ProductCategoryPaths categoryPaths,
     AbstractValidator<CatalogProduct> productValidator,
-    AbstractValidator<IHasProperties> propertiesValidator)
+    AbstractValidator<IHasProperties> propertiesValidator,
+    ISettingsManager settingsManager)
     : IProductSetupState, IProductSetupCheck, IProductSetupSection
 {
     public const string PartName = "product";
+
+    // The review type the storefront's product description shows first: X-Catalog's "description" field takes the type its
+    // caller names, this one when it names none.
+    public const string StorefrontReviewType = "FullReview";
 
     // The ids of the part's findings.
     public static class FindingIds
@@ -355,17 +361,20 @@ public partial class CatalogProductSetupPart(
     protected virtual CatalogProductSection GetState(ProductSetupContext context, CatalogProduct product)
     {
         var defaultLanguage = context.Store?.DefaultLanguage;
+        var reviews = product.Reviews ?? [];
         var section = AbstractTypeFactory<CatalogProductSection>.TryCreateInstance();
         section.Sku = product.Code;
         section.Name = product.Name;
         section.Category = categoryPaths.GetPath(product, context.StoreCatalog?.Id);
         section.ParentSku = string.IsNullOrEmpty(product.MainProductId) ? null : product.MainProduct?.Code;
-        section.Description = GetDescription(product, defaultLanguage, orWithoutLanguage: true);
+        // The descriptions the storefront shows: in the default language also one without a language, which the storefront
+        // shows in every language; in the other languages only one of the language.
+        section.Description = GetStorefrontReview(reviews, defaultLanguage)?.Content.EmptyToNull();
         section.Descriptions = GetStoreLanguages(context)
             .Where(x => !x.EqualsIgnoreCase(defaultLanguage))
-            .Select(x => (Language: x, Text: GetDescription(product, x, orWithoutLanguage: false)))
-            .Where(x => x.Text != null)
-            .ToDictionary(x => x.Language, x => x.Text, StringComparer.OrdinalIgnoreCase);
+            .Select(x => (Language: x, Review: GetStorefrontReview(reviews, x)))
+            .Where(x => x.Review != null && x.Review.LanguageCode.EqualsIgnoreCase(x.Language) && !string.IsNullOrEmpty(x.Review.Content))
+            .ToDictionary(x => x.Language, x => x.Review.Content, StringComparer.OrdinalIgnoreCase);
         section.Properties = GetOwnProperties(product)
             .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.Key, x => GetValue(x.First(), defaultLanguage), StringComparer.OrdinalIgnoreCase);
@@ -409,18 +418,27 @@ public partial class CatalogProductSetupPart(
         return (property.Values ?? []).Any(x => !string.IsNullOrEmpty(x.ValueId) || !string.IsNullOrWhiteSpace(x.Value?.ToString()));
     }
 
-    // The description that a product row's description fields set: the default review type, in the language. The
-    // store's default language also shows a description saved without a language, which the storefront shows in every
-    // language.
-    protected virtual string GetDescription(CatalogProduct product, string language, bool orWithoutLanguage)
+    // The description the storefront shows in a language, among the reviews, by X-Catalog's rule for a product's
+    // description (ProductType's "description" field): of the reviews of the type StorefrontReviewType, the one in the
+    // language, else the first without a language; when there is neither, the same among all the reviews. Catalog cannot
+    // call X-Catalog, which depends on it: a solution that changes the storefront's rule overrides this method, and
+    // get_product and the rows' descriptions follow.
+    protected virtual EditorialReview GetStorefrontReview(IList<EditorialReview> reviews, string language)
     {
-        var reviewType = CatalogSettings.General.EditorialReviewTypes.DefaultValue?.ToString();
-        var reviews = (product.Reviews ?? [])
-            .Where(x => !string.IsNullOrEmpty(x.Content) && (string.IsNullOrEmpty(x.ReviewType) || x.ReviewType.EqualsIgnoreCase(reviewType)))
-            .ToList();
+        return GetBestLanguageMatch(reviews.Where(x => x.ReviewType.EqualsIgnoreCase(StorefrontReviewType)).ToList(), language)
+            ?? GetBestLanguageMatch(reviews, language);
+    }
 
-        return reviews.FirstOrDefault(x => x.LanguageCode.EqualsIgnoreCase(language))?.Content
-            ?? (orWithoutLanguage ? reviews.FirstOrDefault(x => string.IsNullOrEmpty(x.LanguageCode))?.Content : null);
+    // The review type of a new description: the first of the installation's review types, as the back office gives a new
+    // review the first type of the list it reads (the setting's saved values, else its built-in ones); the built-in default
+    // when the list is empty.
+    protected virtual async Task<string> GetNewReviewTypeAsync()
+    {
+        var descriptor = CatalogSettings.General.EditorialReviewTypes;
+        var setting = await settingsManager.GetObjectSettingAsync(descriptor.Name);
+
+        return (setting?.AllowedValues ?? []).Select(x => x?.ToString()).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x))
+            ?? descriptor.DefaultValue?.ToString();
     }
 
     protected virtual IList<string> GetStoreLanguages(ProductSetupContext context)
@@ -478,6 +496,13 @@ public partial class CatalogProductSetupPart(
     protected virtual McpFinding CreateFinding(CatalogProduct product, string id, string severity)
     {
         return setupFindings.ForProduct(product, Name, id, severity);
+    }
+
+    // The first review in the language, else the first without a language, as X-Catalog matches a language
+    // (FirstBestMatchForLanguage).
+    protected static EditorialReview GetBestLanguageMatch(IList<EditorialReview> reviews, string language)
+    {
+        return reviews.FirstOrDefault(x => x.LanguageCode.EqualsIgnoreCase(language)) ?? reviews.FirstOrDefault(x => x.LanguageCode == null);
     }
 
     protected static DateTime ToUtc(DateTime value)

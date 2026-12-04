@@ -260,6 +260,29 @@ public class CatalogProductSetupPartTests
         Assert.Equal((true, true, true), (state.Active, state.Buyable, state.TrackInventory));
     }
 
+    // The descriptions are the ones the storefront shows: of a language's descriptions the FullReview, else the one there
+    // is, as X-Catalog picks a product's description.
+    [Fact]
+    public async Task GetStatesAsync_TheDescriptions_AreTheOnesTheStorefrontShows()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Stores.First(x => x.Id == StoreX).Languages = ["en-US", "de-DE"];
+        data.GetProduct(LaserPrinter).Reviews =
+        [
+            new EditorialReview { Content = "Quick.", LanguageCode = "en-US", ReviewType = "QuickReview" },
+            new EditorialReview { Content = "Full.", LanguageCode = "en-US", ReviewType = "FullReview" },
+            new EditorialReview { Content = "Kurz.", LanguageCode = "de-DE", ReviewType = "QuickReview" },
+        ];
+
+        // Act
+        var states = await GetStatesAsync(data, StoreX, LaserPrinter);
+
+        // Assert
+        var state = Assert.IsType<CatalogProductSection>(states["product"][LaserPrinter]);
+        Assert.Equal(("Full.", "Kurz."), (state.Description, state.Descriptions["de-DE"]));
+    }
+
     public static Task<IList<McpFinding>> CheckAsync(CatalogToolsTestData data, string storeId, params string[] productIds)
     {
         return CheckAsync(data, storeId, productIds, eventIndexing: true, scheduledIndexing: true);
