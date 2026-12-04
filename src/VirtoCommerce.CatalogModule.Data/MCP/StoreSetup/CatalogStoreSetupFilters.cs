@@ -17,7 +17,7 @@ using CatalogPermissions = VirtoCommerce.CatalogModule.Core.ModuleConstants.Secu
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 
-// The storefront's filters in Catalog's filters part of a store's setup (CatalogStoreSetupFiltersPart). The section's
+// The storefront's filters in Catalog's filtering part of a store's setup (CatalogStoreSetupFiltersPart). The section's
 // complete list is checked against the store's catalog and currencies, converted to the saved filters as the back office
 // converts its rows (BrowseFilterConverter), and saved as the back office saves them (IBrowseFilterService), so the
 // storefront shows them at once. The filters the conversion adds per language of the store, for a property in several

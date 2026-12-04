@@ -4,7 +4,7 @@ using VirtoCommerce.MCP.Core.Models;
 
 namespace VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
 
-// The plan of the filters section: the store's filters as applying saves them.
+// The plan of the filtering section: the store's filters as applying saves them.
 public class CatalogStoreSetupFiltersPlan : McpSetupPartPlan
 {
     // The section's list, converted as the back office converts its rows; null when the filters stay as they are, left
