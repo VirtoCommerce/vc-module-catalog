@@ -16,6 +16,12 @@ internal static class ProductRowTexts
         return count == 1 ? "1 product" : string.Create(CultureInfo.InvariantCulture, $"{count:N0} products");
     }
 
+    // The words for a count of products further on in a sentence: "it" and "its" for one.
+    public static (string Them, string Their) GetPronouns(int count)
+    {
+        return count == 1 ? ("it", "its") : ("them", "their");
+    }
+
     private static string GetSkuText(ProductSetupRow row)
     {
         return string.IsNullOrEmpty(row.Sku) ? string.Empty : $" ({row.Sku})";

@@ -252,7 +252,7 @@ public class ProductActionTools(
     {
         var number = preview.DeleteCount ?? preview.ChangeCount ?? 0;
         var count = ProductRowTexts.CountProducts(number);
-        var (them, their) = number == 1 ? ("it", "its") : ("them", "their");
+        var (them, their) = ProductRowTexts.GetPronouns(number);
         var summary = action switch
         {
             ProductActions.Delete when preview.VariationCount > 0 => $"Deletes {count} and {their} {CountVariations(preview.VariationCount.Value)}.",

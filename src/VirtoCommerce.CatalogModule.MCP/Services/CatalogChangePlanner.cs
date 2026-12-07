@@ -849,9 +849,7 @@ public class CatalogChangePlanner(
         {
             if (categoriesReadable.ContainsIgnoreCase(id))
             {
-                warnings.Add($"{(loss.CategoryIds.Count == 1 ? "This category is" : "These categories are")} linked into catalog " +
-                    $"'{names.GetValueOrDefault(id, id)}' ({Count(count, "link", "links")}): {(count == 1 ? "the link goes" : "the links go")} with {them}, " +
-                    $"and that catalog no longer shows {them}.");
+                warnings.Add(DescribeLinksOut(names.GetValueOrDefault(id, id), count, loss));
             }
             else
             {
@@ -890,6 +888,15 @@ public class CatalogChangePlanner(
         }
 
         return warnings;
+    }
+
+    protected virtual string DescribeLinksOut(string catalogName, int count, CategoryRemovalLoss loss)
+    {
+        var linked = loss.CategoryIds.Count == 1 ? "This category is" : "These categories are";
+        var go = count == 1 ? "the link goes" : "the links go";
+        var them = GetCategoryWords(loss).Them;
+
+        return $"{linked} linked into catalog '{catalogName}' ({Count(count, "link", "links")}): {go} with {them}, and that catalog no longer shows {them}.";
     }
 
     protected virtual string DescribeLinksIn(string catalogName, int count, CategoryRemovalLoss loss)
