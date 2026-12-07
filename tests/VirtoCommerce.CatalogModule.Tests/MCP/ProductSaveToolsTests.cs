@@ -73,6 +73,7 @@ public class ProductSaveToolsTests
     [InlineData("file", "products_file reached the server, so the client's hook that sends the file is not installed")]
     [InlineData("no count", "expected_count is required: the number of rows the call holds")]
     [InlineData("wrong count", "expected 3 rows, received 2: rows were lost on the way. Send the call again.")]
+    [InlineData("count of 1", "expected 1 row, received 2: the call holds more rows than expected_count says. Send the call again with the right count.")]
     [InlineData("no rows", "products is empty: send the rows")]
     public async Task SaveProducts_TheRowsOfTheCall_AreCheckedFirst(string kind, string error)
     {
@@ -85,6 +86,7 @@ public class ProductSaveToolsTests
             "file" => new { store_id = StoreX, products_file = "C:\\rows.json", expected_count = 2, dryRun = true },
             "no count" => new { store_id = StoreX, products = rows, dryRun = true },
             "wrong count" => new { store_id = StoreX, products = rows, expected_count = 3, dryRun = true },
+            "count of 1" => new { store_id = StoreX, products = rows, expected_count = 1, dryRun = true },
             _ => new { store_id = StoreX, products = Array.Empty<object>(), expected_count = 0, dryRun = true },
         };
 
@@ -131,16 +133,17 @@ public class ProductSaveToolsTests
         var summary = "Creates 1 product and updates 1 product. By category: Printers > Laser 2. Unchanged: 1 row.";
         Assert.Equal(summary, GetText(json, "summary"));
         Assert.Equal([summary], GetTexts(json, "warnings"));
-        Assert.Equal(["NEW-1: -> created: Inkjet 5", "X-100: Laser printer -> updated: name"], GetChanges(json));
+        // Each example's line, then the fields it changes: what the agent sees is what the approver sees.
+        Assert.Equal(
+        [
+            "NEW-1: -> created: Inkjet 5", "NEW-1 category: -> Printers > Laser", "NEW-1 name: -> Inkjet 5",
+            "X-100: Laser printer -> updated: name", "X-100 name: Laser printer -> Laser printer II",
+        ], GetChanges(json));
         Assert.False(json.TryGetProperty("refused", out _));
         Assert.Equal(1, json.GetProperty("create_count").GetInt32());
         Assert.Equal(1, json.GetProperty("update_count").GetInt32());
         Assert.Equal(1, json.GetProperty("unchanged_count").GetInt32());
         Assert.Equal(0, json.GetProperty("refused_count").GetInt32());
-        var changed = json.GetProperty("rows").EnumerateArray().ToList();
-        Assert.Equal(["create", "update"], changed.Select(x => GetText(x, "action")));
-        Assert.Equal(["category: -> Printers > Laser", "name: -> Inkjet 5"], GetChanges(changed[0]));
-        Assert.Equal(["name: Laser printer -> Laser printer II"], GetChanges(changed[1]));
         Assert.True(json.GetProperty("dry_run").GetBoolean());
         Assert.Equal("After approval a background job saves the rows in batches; get_job_status follows it. Its result counts and lists the refused " +
             "and failed rows and the images not found; get_job_status shows a long list shortened, its first 20 with the count.", GetText(json, "next_step"));
@@ -361,6 +364,19 @@ public class ProductSaveToolsTests
         Assert.Empty(data.Writes);
     }
 
+    [Fact]
+    public async Task SaveProducts_ApprovedOneRow_TitlesTheJobInTheSingular()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+
+        // Act
+        var result = await SaveAsync(harness, ProductManager(), StoreX, [new { sku = "X-100", name = "Laser printer II" }], dryRun: false);
+
+        // Assert
+        Assert.Equal("Save 1 product in store 'Store X'", GetText(result.EnsureSucceeded().Json, "title"));
+    }
+
     // The job saves the rows, counts what it did and names every refused row.
     [Fact]
     public async Task Job_SavesTheRows_AndRecordsWhatItDid()
@@ -390,6 +406,26 @@ public class ProductSaveToolsTests
         Assert.Equal((4, "BAD-1", "SKU 'BAD-1' is new: a new product needs name."), (refused.GetProperty("row").GetInt32(), GetText(refused, "sku"), GetText(refused, "reason")));
         Assert.Equal("2 of the 2 products created or updated are in the search index now; the rest follow as the index catches up.", GetText(result, "index"));
         Assert.Equal("4 of 4 rows: 1 created, 1 updated, 1 unchanged, 1 refused, 0 failed.", Assert.Single(context.Reports).Message);
+    }
+
+    // One product: the job's result says in the singular whether the search index has it.
+    [Theory]
+    [InlineData(false, "The product created or updated is in the search index now.")]
+    [InlineData(true, "The product created or updated is not in the search index yet; it follows as the index catches up.")]
+    public async Task Job_OneProduct_SaysWhetherTheSearchIndexHasIt(bool notIndexed, string expected)
+    {
+        // Arrange
+        var data = new CatalogToolsTestData { JobUser = ProductManager() };
+        if (notIndexed)
+        {
+            data.NotIndexed.Add(LaserPrinter);
+        }
+
+        // Act
+        var context = await RunJobAsync(data, [new { sku = "X-100", name = "Laser printer II" }]);
+
+        // Assert
+        Assert.Equal(expected, GetText(context.Result, "index"));
     }
 
     // The same rows again change nothing: rows are matched by SKU.
@@ -636,7 +672,7 @@ public class ProductSaveToolsTests
         await RunJobAsync(data, renamed);
 
         // Assert
-        Assert.Equal(["images: side.jpg -> side.jpg, new.jpg"], GetChanges(dryRun.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal(["images: side.jpg -> side.jpg, new.jpg"], GetRowChanges(dryRun.EnsureSucceeded().Json, "X-100"));
         Assert.Equal(0, Count(job.Result, "images_missing_count"));
         var images = data.GetProduct(LaserPrinter).Images;
         Assert.Equal(["side.jpg", "new.jpg"], images.Select(x => x.Name));
@@ -760,8 +796,8 @@ public class ProductSaveToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal(["properties.color: -> Noir"], GetChanges(json.GetProperty("rows")[0]));
-        Assert.Equal(["properties.color: -> Charcoal"], GetChanges(json.GetProperty("rows")[1]));
+        Assert.Equal(["properties.color: -> Noir"], GetRowChanges(json, "X-100"));
+        Assert.Equal(["properties.color: -> Charcoal"], GetRowChanges(json, "X-200"));
     }
 
     // Properties by name: converted to their type; a dictionary value by its alias, ignoring case.
@@ -789,7 +825,7 @@ public class ProductSaveToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal(["properties.pages_per_minute: -> 40", "properties.color: -> Black"], GetChanges(json.GetProperty("rows")[0]));
+        Assert.Equal(["properties.pages_per_minute: -> 40", "properties.color: -> Black"], GetRowChanges(json, "X-100"));
         var refused = GetRefusals(json).Values.ToList();
         Assert.Equal("'fast' is not a value of property 'pages_per_minute', which takes a whole number.", refused[0]);
         Assert.Equal("'Pink' is not a value of property 'color'. Its values: Black, White.", refused[1]);
@@ -813,7 +849,7 @@ public class ProductSaveToolsTests
 
         // Assert
         Assert.Equal("Nothing to change: the products already have what the rows give.", same.Error);
-        Assert.Equal(["properties.weight: 10.5000 -> 11"], GetChanges(changed.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal(["properties.weight: 10.5000 -> 11"], GetRowChanges(changed.EnsureSucceeded().Json, "X-100"));
     }
 
     // A number a value cannot hold refuses its row only.
@@ -859,7 +895,7 @@ public class ProductSaveToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal(["NEW-1: -> created: Inkjet 5"], GetChanges(json));
+        Assert.Equal(["NEW-1: -> created: Inkjet 5", "NEW-1 category: -> Printers", "NEW-1 name: -> Inkjet 5"], GetChanges(json));
         Assert.Equal(4, json.GetProperty("refused_count").GetInt32());
         var refused = GetRefusals(json);
         Assert.Equal("SKU 'N&2' cannot be saved: product code contains illegal chars.", refused[2]);
@@ -904,7 +940,7 @@ public class ProductSaveToolsTests
         // Assert
         var json = unchanged.EnsureSucceeded().Json;
         Assert.Equal((1, 0), (json.GetProperty("unchanged_count").GetInt32(), json.GetProperty("refused_count").GetInt32()));
-        Assert.Equal(["price.list: -> 5"], GetChanges(priceOnly.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal(["price.list: -> 5"], GetRowChanges(priceOnly.EnsureSucceeded().Json, "OLD&1"));
         Assert.Equal("Nothing to change: 1 row refused, the others change nothing. Row 1 (OLD&1): SKU 'OLD&1' cannot be saved: product code contains " +
             "illegal chars.", changed.Error);
     }
@@ -927,7 +963,11 @@ public class ProductSaveToolsTests
         var result = await SaveAsync(harness, ProductManager(), StoreX, rows);
 
         // Assert
-        Assert.Equal([$"NEW-1: -> created: {longName[..50]}...", "X-100: Laser printer -> updated: name, gtin"], GetChanges(result.EnsureSucceeded().Json));
+        Assert.Equal(
+        [
+            $"NEW-1: -> created: {longName[..50]}...", "NEW-1 category: -> Printers", $"NEW-1 name: -> {longName[..50]}...",
+            "X-100: Laser printer -> updated: name, gtin", "X-100 name: Laser printer -> Laser printer II", "X-100 gtin: -> 0012345678905",
+        ], GetChanges(result.EnsureSucceeded().Json));
     }
 
     // A call of more than 30 rows shows 20 of its products in the table, picked by their SKUs and listed in the call's order,
@@ -945,13 +985,14 @@ public class ProductSaveToolsTests
         // Assert
         var json = result.EnsureSucceeded().Json;
         var expected = "N-029 N-028 N-027 N-024 N-023 N-022 N-021 N-020 N-019 N-018 N-017 N-015 N-013 N-012 N-010 N-009 N-007 N-004 N-002 N-001".Split(' ');
-        Assert.Equal(expected, json.GetProperty("changes").EnumerateArray().Select(x => GetText(x, "field")));
+        // The first 3 examples list their fields under their lines.
+        var fields = expected.Take(3).SelectMany(x => new[] { x, $"{x} category", $"{x} name" }).Concat(expected.Skip(3));
+        Assert.Equal(fields, json.GetProperty("changes").EnumerateArray().Select(x => GetText(x, "field")));
         Assert.Equal(
         [
             "Creates 31 products. By category: Printers 31.",
             "The table shows 20 examples of the 31 products; every one is in the arguments, which an approver sees whole in Agent approvals.",
         ], GetTexts(json, "warnings"));
-        Assert.Equal(expected.Take(3), json.GetProperty("rows").EnumerateArray().Select(x => GetText(x, "sku")));
     }
 
     // A change records texts whole: a description or a property value that differs from the saved one only after its first
@@ -974,9 +1015,9 @@ public class ProductSaveToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal(["X-100: Laser printer -> updated: description (en-US), properties.notes"], GetChanges(json));
+        Assert.Equal("X-100: Laser printer -> updated: description (en-US), properties.notes", GetChanges(json)[0]);
         var cut = $"{start[..50]}...";
-        Assert.Equal([$"description (en-US): {cut} -> {cut}", $"properties.notes: {cut} -> {cut}"], GetChanges(json.GetProperty("rows")[0]));
+        Assert.Equal([$"description (en-US): {cut} -> {cut}", $"properties.notes: {cut} -> {cut}"], GetRowChanges(json, "X-100"));
         Assert.Equal($"{start}500 sheets.", Assert.Single(data.GetProduct(LaserPrinter).Reviews, x => x.LanguageCode == "en-US").Content);
     }
 
@@ -1025,15 +1066,15 @@ public class ProductSaveToolsTests
     }
 
     // An updated product's cell names up to 4 changed fields; of more, the first 3 and how many others, a count of
-    // thousands with its separator, so that the table stays as narrow when rows set hundreds of fields. Its detailed row
-    // lists up to 30 changes; of more, 20 and how many others.
+    // thousands with its separator, so that the table stays as narrow when rows set hundreds of fields. Under its cell
+    // the table lists up to 30 changes; of more, the first 20 and a note that counts them all.
     [Theory]
     [InlineData(4, "properties.note_01, properties.note_02, properties.note_03, properties.note_04", 4, null)]
     [InlineData(5, "properties.note_01, properties.note_02, properties.note_03 and 2 more", 5, null)]
     [InlineData(30, "properties.note_01, properties.note_02, properties.note_03 and 27 more", 30, null)]
-    [InlineData(31, "properties.note_01, properties.note_02, properties.note_03 and 28 more", 20, 11)]
-    [InlineData(1004, "properties.note_01, properties.note_02, properties.note_03 and 1,001 more", 20, 984)]
-    public async Task SaveProducts_AnUpdate_NamesItsFirstFields(int count, string named, int listed, int? more)
+    [InlineData(31, "properties.note_01, properties.note_02, properties.note_03 and 28 more", 20, "31")]
+    [InlineData(1004, "properties.note_01, properties.note_02, properties.note_03 and 1,001 more", 20, "1,004")]
+    public async Task SaveProducts_AnUpdate_NamesItsFirstFields(int count, string named, int listed, string total)
     {
         // Arrange
         var data = new CatalogToolsTestData();
@@ -1047,10 +1088,14 @@ public class ProductSaveToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal([$"X-100: Laser printer -> updated: {named}"], GetChanges(json));
-        var row = json.GetProperty("rows")[0];
-        Assert.Equal(names.Take(listed).Select(x => $"properties.{x}: -> {x}"), GetChanges(row));
-        Assert.Equal(more, row.TryGetProperty("more_changes", out var moreChanges) ? moreChanges.GetInt32() : null);
+        var changes = GetChanges(json);
+        Assert.Equal($"X-100: Laser printer -> updated: {named}", changes[0]);
+        Assert.Equal(names.Take(listed).Select(x => $"properties.{x}: -> {x}"), GetRowChanges(json, "X-100"));
+        Assert.Equal(1 + listed, changes.Count);
+        string[] notes = total == null
+            ? []
+            : [$"The table shows 20 of the {total} changes of X-100; every one is in the arguments, which an approver sees whole in Agent approvals."];
+        Assert.Equal(notes, GetTexts(json, "warnings").Where(x => x.StartsWith("The table shows", StringComparison.Ordinal)));
     }
 
     // The parts' warnings follow the refused rows: up to 30 of them, else the first 20 and how many others.
@@ -1138,7 +1183,7 @@ public class ProductSaveToolsTests
         await RunJobAsync(data, rows);
 
         // Assert
-        Assert.Equal([$"description (en-US): {from} -> New.".Replace(":  ->", ": ->")], GetChanges(dryRun.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal([$"description (en-US): {from} -> New.".Replace(":  ->", ": ->")], GetRowChanges(dryRun.EnsureSucceeded().Json, "X-100"));
         Assert.Equal(saved, string.Join("|", data.GetProduct(LaserPrinter).Reviews.Select(x => $"{x.ReviewType}:{x.Content}").Order()));
     }
 
@@ -1193,7 +1238,7 @@ public class ProductSaveToolsTests
         var result = await SaveAsync(harness, ProductManager(), StoreV, [new { sku = "X-200", category = "Office > Printers > Laser" }]);
 
         // Assert
-        Assert.Equal(["category: Office > Printers -> Office > Printers > Laser"], GetChanges(result.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal(["category: Office > Printers -> Office > Printers > Laser"], GetRowChanges(result.EnsureSucceeded().Json, "X-200"));
     }
 
     // One rule with the catalog tree: a user who may not read V's categories sees no name of them in the preview. The paths
@@ -1214,7 +1259,7 @@ public class ProductSaveToolsTests
         // Assert
         var json = result.EnsureSucceeded().Json;
         Assert.Equal("Updates 2 products. By category: Laser 1, Printers > Laser 1.", GetText(json, "summary"));
-        Assert.Equal(["category: Printers -> Laser"], GetChanges(json.GetProperty("rows")[1]));
+        Assert.Equal(["category: Printers -> Laser"], GetRowChanges(json, "X-200"));
         Assert.DoesNotContain("Office >", json.GetRawText());
     }
 
@@ -1236,11 +1281,11 @@ public class ProductSaveToolsTests
         // Assert
         var json = managerOfX.EnsureSucceeded().Json;
         Assert.Equal("Updates 1 product. By category: Printers > Laser 1.", GetText(json, "summary"));
-        Assert.Equal(["category: Printers -> Printers > Laser"], GetChanges(json.GetProperty("rows")[0]));
+        Assert.Equal(["category: Printers -> Printers > Laser"], GetRowChanges(json, "X-200"));
         Assert.DoesNotContain("Office >", json.GetRawText());
         var withVJson = withV.EnsureSucceeded().Json;
         Assert.Equal("Updates 1 product. By category: Office > Printers > Laser 1.", GetText(withVJson, "summary"));
-        Assert.Equal(["category: Office > Printers -> Office > Printers > Laser"], GetChanges(withVJson.GetProperty("rows")[0]));
+        Assert.Equal(["category: Office > Printers -> Office > Printers > Laser"], GetRowChanges(withVJson, "X-200"));
     }
 
     // An existing product keeps its parent: that changes in the back office.
@@ -1277,7 +1322,7 @@ public class ProductSaveToolsTests
 
         // Assert
         var json = builderOfX.EnsureSucceeded().Json;
-        Assert.Equal(["category: -> Office > Printers", "name: -> Desk lamp"], GetChanges(json.GetProperty("rows")[0]));
+        Assert.Equal(["category: -> Office > Printers", "name: -> Desk lamp"], GetRowChanges(json, "NEW-V"));
         Assert.DoesNotContain(Marker, json.GetRawText());
         Assert.Contains("Several categories are linked into 'Office'", everyCatalog.Error);
     }
@@ -1352,7 +1397,7 @@ public class ProductSaveToolsTests
         // A section that cannot be read is refused with the shape its part gives it; Catalog's own fields are not (row 5 above).
         Assert.Contains("'price.colour' is not a field of a product row. price: The product's list price: { \"list\": 99.50 }.", unknownField.Error);
         Assert.Contains("'price' has a value of the wrong type. price: The product's list price: { \"list\": 99.50 }.", wrongType.Error);
-        Assert.Equal(["category: -> Printers", "name: -> Inkjet 5", "price.list: -> 99.5"], GetChanges(planned.EnsureSucceeded().Json.GetProperty("rows")[0]));
+        Assert.Equal(["category: -> Printers", "name: -> Inkjet 5", "price.list: -> 99.5"], GetRowChanges(planned.EnsureSucceeded().Json, "NEW-1"));
         Assert.DoesNotContain("NEW-X", TestPricePart.Planned);
         var applied = Assert.Single(TestPricePart.Applied);
         Assert.Equal(data.Products.Single(x => x.Code == "NEW-1").Id, applied.ProductId);
@@ -1444,11 +1489,17 @@ public class ProductSaveToolsTests
         return element.GetProperty(name).EnumerateArray().Select(x => x.GetString()).ToList();
     }
 
-    private static List<string> GetChanges(JsonElement row)
+    private static List<string> GetChanges(JsonElement json)
     {
-        return row.GetProperty("changes").EnumerateArray()
+        return json.GetProperty("changes").EnumerateArray()
             .Select(x => $"{GetText(x, "field")}: {GetValue(x, "from")} -> {GetValue(x, "to")}".Replace(":  ->", ": ->"))
             .ToList();
+    }
+
+    // The lines of a detailed row, under its example's line: "<SKU> <field>", read without the SKU.
+    private static List<string> GetRowChanges(JsonElement json, string sku)
+    {
+        return GetChanges(json).Where(x => x.StartsWith($"{sku} ", StringComparison.Ordinal)).Select(x => x[(sku.Length + 1)..]).ToList();
     }
 
     private static string GetValue(JsonElement element, string name)

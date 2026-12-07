@@ -71,6 +71,7 @@ public class ProductActionToolsTests
     [InlineData(Delete, "no names", "skus is empty: name the products, each by its SKU, and their number as expected_count.")]
     [InlineData(Delete, "no count", "expected_count is required: the number of products the call names, so products lost on the way are found.")]
     [InlineData(PutOnSale, "wrong count", "expected 3 products, received 2: products were lost on the way. Send the call again.")]
+    [InlineData(Delete, "count of 1", "expected 1 product, received 2: the call holds more products than expected_count says. Send the call again with the right count.")]
     [InlineData(TakeOffSale, "no mode", "mode is required: hidden (inactive: the storefront does not list the products) or not_buyable (listed, but not buyable).")]
     [InlineData(TakeOffSale, "unknown mode", "mode 'gone' is not known: hidden (inactive: the storefront does not list the products) or not_buyable")]
     public async Task Tools_TheArgumentsOfTheCall_AreCheckedFirst(string tool, string kind, string error)
@@ -92,7 +93,7 @@ public class ProductActionToolsTests
 
         if (kind != "no count")
         {
-            arguments["expected_count"] = kind == "wrong count" ? 3 : 2;
+            arguments["expected_count"] = kind switch { "wrong count" => 3, "count of 1" => 1, _ => 2 };
         }
 
         // Act
@@ -148,7 +149,7 @@ public class ProductActionToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        var summary = "Hides 1 product: the storefront does not list them. By category: Printers > Laser 1. Unchanged: 1 product. Refused: 3 products.";
+        var summary = "Hides 1 product: the storefront does not list it. By category: Printers > Laser 1. Unchanged: 1 product. Refused: 3 products.";
         Assert.Equal(summary, GetText(json, "summary"));
         Assert.Equal((5, 1, 1, 3), (Count(json, "product_count"), Count(json, "change_count"), Count(json, "unchanged_count"), Count(json, "refused_count")));
         Assert.False(json.TryGetProperty("delete_count", out _));
@@ -183,7 +184,7 @@ public class ProductActionToolsTests
 
         // Assert
         var json = result.EnsureSucceeded().Json;
-        Assert.Equal("Makes 1 product not buyable: the storefront lists them. By category: Printers > Laser 1.", GetText(json, "summary"));
+        Assert.Equal("Makes 1 product not buyable: the storefront lists it. By category: Printers > Laser 1.", GetText(json, "summary"));
         Assert.Equal(["X-100: Laser printer -> not buyable"], GetChanges(json));
     }
 
@@ -332,7 +333,7 @@ public class ProductActionToolsTests
 
         // Assert
         var offSaleJson = offSale.EnsureSucceeded().Json;
-        Assert.Equal("Makes 1 product not buyable: the storefront lists them. By category: Printers > Laser 1. Refused: 1 product.", GetText(offSaleJson, "summary"));
+        Assert.Equal("Makes 1 product not buyable: the storefront lists it. By category: Printers > Laser 1. Refused: 1 product.", GetText(offSaleJson, "summary"));
         Assert.Equal(["X-100: Laser printer -> not buyable"], GetChanges(offSaleJson));
         Assert.Contains($"Row 2 (OLD&1): {reason}", GetTexts(offSaleJson, "warnings"));
         var onSaleJson = onSale.EnsureSucceeded().Json;
@@ -395,6 +396,7 @@ public class ProductActionToolsTests
         // Act
         var all = await RunAsync(harness, ProductManager(), Delete, ["X-100", "X-200"]);
         var named = await RunAsync(harness, ProductManager(), Delete, ["X-100", "X-100-B"]);
+        var one = await RunAsync(harness, ProductManager(), Delete, ["X-100"]);
 
         // Assert
         var json = all.EnsureSucceeded().Json;
@@ -407,6 +409,7 @@ public class ProductActionToolsTests
         Assert.Equal([summary, "Deleting cannot be undone: the products go with their variations, prices and stock."], GetTexts(json, "warnings"));
         // A variation the call names is counted as a product, not again as a variation.
         Assert.Equal("Deletes 2 products and their 1 variation. By category: Printers > Laser 3.", GetText(named.EnsureSucceeded().Json, "summary"));
+        Assert.Equal("Deletes 1 product and its 2 variations. By category: Printers > Laser 3.", GetText(one.EnsureSucceeded().Json, "summary"));
         Assert.Empty(data.Writes);
     }
 
@@ -450,7 +453,7 @@ public class ProductActionToolsTests
         Assert.Contains($"Row 2 (LEAK-Y-100): {notFound}", warnings);
         Assert.Contains($"Row 3 ({Drill}): {notFound.Replace("LEAK-Y-100", Drill)}", warnings);
         // The summary counts and the table name only the product found, by its path in X: B may not read V's categories.
-        Assert.Equal("Hides 1 product: the storefront does not list them. By category: Printers > Laser 1. Refused: 2 products.", GetText(json, "summary"));
+        Assert.Equal("Hides 1 product: the storefront does not list it. By category: Printers > Laser 1. Refused: 2 products.", GetText(json, "summary"));
         Assert.Equal(["X-100: Laser printer -> hidden"], GetChanges(json));
         Assert.Equal("The products are sold by Store V, Store X.", GetText(json, "sold_by"));
         Assert.DoesNotContain(Marker, json.GetRawText().Replace("LEAK-Y-100", string.Empty).Replace(Drill, string.Empty));

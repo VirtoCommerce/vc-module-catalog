@@ -409,7 +409,7 @@ public partial class CatalogSetupTools(
     {
         if (storeCount > 0)
         {
-            preview.AddWarning($"The change reaches the {CountStores(storeCount)} that sell from this catalog.");
+            preview.AddWarning($"The change reaches the {CountStores(storeCount)} that {(storeCount == 1 ? "sells" : "sell")} from this catalog.");
         }
 
         foreach (var warning in plan.Changes.SelectMany(x => x.Warnings).Concat(plan.Warnings))

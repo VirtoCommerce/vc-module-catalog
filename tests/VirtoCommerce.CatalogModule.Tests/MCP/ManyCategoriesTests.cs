@@ -98,8 +98,8 @@ public class ManyCategoriesTests
         var result = await CallAsync(harness, ProductManager(), "save_products", new { store_id = StoreV, expected_count = 1, products = rows, dryRun = true });
 
         // Assert
-        var changes = result.EnsureSucceeded().Json.GetProperty("rows")[0].GetProperty("changes").EnumerateArray();
-        Assert.Contains(changes, x => x.GetProperty("field").GetString() == "category" && x.GetProperty("to").GetString() == "Deals > Laser");
+        var changes = result.EnsureSucceeded().Json.GetProperty("changes").EnumerateArray();
+        Assert.Contains(changes, x => x.GetProperty("field").GetString() == "NEW-V category" && x.GetProperty("to").GetString() == "Deals > Laser");
     }
 
     // The planner reads every category linked into V's Office: Zinc, the last by id, takes its name there.

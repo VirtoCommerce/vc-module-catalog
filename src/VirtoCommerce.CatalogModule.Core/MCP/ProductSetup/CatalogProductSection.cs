@@ -49,6 +49,7 @@ public class CatalogProductSection
 
     [Description("The product's images by file name, in order: the first is the main image. An image the product links " +
         "already stays as it is; another is the file uploaded for this SKU with upload_product_image. [] removes the " +
-        "product's images; left out, they stay as they are.")]
+        "product's images; left out, they stay as they are. get_product does not list them: its product-no-image finding says " +
+        "when a product has none.")]
     public IList<string> Images { get; set; }
 }

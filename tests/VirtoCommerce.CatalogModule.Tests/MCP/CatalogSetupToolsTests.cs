@@ -91,6 +91,21 @@ public class CatalogSetupToolsTests
     }
 
     [Fact]
+    public async Task SetupCatalog_ACatalogOneStoreSellsFrom_CountsTheStoreInTheSingular()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.Stores.RemoveAll(x => x.Id == StoreV);
+        await using var harness = CreateHarness(data);
+
+        // Act
+        var result = await SetupAsync(harness, CatalogBuilder(), CatalogX, _printerTree);
+
+        // Assert
+        Assert.Contains("The change reaches the 1 store that sells from this catalog.", GetWarnings(result.EnsureSucceeded().Json));
+    }
+
+    [Fact]
     public async Task SetupCatalog_DryRun_PreviewsWhatIsNewAndSavesNothing()
     {
         // Arrange
@@ -632,7 +647,7 @@ public class CatalogSetupToolsTests
         // Assert
         var warnings = GetWarnings(dryRun.EnsureSucceeded().Json);
         Assert.Contains("Removing category 'Printers' deletes 1 subcategory and 2 products with 1 variation; it cannot be undone.", warnings);
-        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the links go with them, and that catalog no longer shows them.", warnings);
+        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the link goes with them, and that catalog no longer shows them.", warnings);
         Assert.Equal("removed", GetTo(dryRun.Json, "category 'Printers'"));
 
         applied.EnsureSucceeded();
@@ -691,7 +706,7 @@ public class CatalogSetupToolsTests
         var result = await ApplyAsync(harness, CatalogBuilder(), CatalogX, new object[] { new { remove_category = new { category = "Printers > Laser" } } });
 
         // Assert
-        Assert.Contains("Removing category 'Printers > Laser' deletes 1 product with 1 variation and 1 property defined on them (tray); it cannot be undone.",
+        Assert.Contains("Removing category 'Printers > Laser' deletes 1 product with 1 variation and 1 property defined on it (tray); it cannot be undone.",
             GetWarnings(result.EnsureSucceeded().Json));
     }
 
@@ -736,7 +751,7 @@ public class CatalogSetupToolsTests
 
         // Assert
         var warnings = GetWarnings(result.EnsureSucceeded().Json);
-        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the links go with them, and that catalog no longer shows them.", warnings);
+        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the link goes with them, and that catalog no longer shows them.", warnings);
         Assert.DoesNotContain(warnings, x => x.Contains("linked into catalog 'Office X'"));
     }
 
@@ -758,7 +773,7 @@ public class CatalogSetupToolsTests
 
         // Assert
         var warnings = GetWarnings(result.EnsureSucceeded().Json);
-        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the links go with them, and that catalog no longer shows them.", warnings);
+        Assert.Contains("These categories are linked into catalog 'Virtual V' (1 link): the link goes with them, and that catalog no longer shows them.", warnings);
         Assert.Contains("1 category of catalog 'LEAK-Y Catalog' linked into them loses its link, and stays in its own catalog.", warnings);
         Assert.DoesNotContain("It also deletes products or links of catalogs you may not read: they are not counted here.", warnings);
     }
@@ -915,6 +930,35 @@ public class CatalogSetupToolsTests
         AssertNoLeak(ofB);
         Assert.Contains("It also deletes 1 product or variation of catalog 'LEAK-Y Catalog' filed under these categories.", GetWarnings(ofA.EnsureSucceeded().Json));
         Assert.Empty(data.Writes);
+    }
+
+    // A category without subcategories goes alone: every warning about its links and the products of other catalogs
+    // speaks of it in the singular, in the dry run and in the approved run.
+    [Fact]
+    public async Task ApplyCatalogChanges_RemovingACategoryWithoutSubcategories_SpeaksOfItInTheSingular()
+    {
+        // Arrange
+        var data = new CatalogToolsTestData();
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = LaserX, ListEntryType = nameof(Category), CatalogId = CatalogV, CategoryId = OfficeV });
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = ToolsY, ListEntryType = nameof(Category), CatalogId = CatalogX, CategoryId = LaserX });
+        data.CategoryLinks.Add(new CategoryLink { ListEntryId = Drill, ListEntryType = nameof(CatalogProduct), CatalogId = CatalogX, CategoryId = LaserX });
+        data.Products.Add(new CatalogProduct { Id = "LEAK-Y-p9", Code = "LEAK-Y-900", Name = "LEAK-Y filed", CatalogId = CatalogY, CategoryId = LaserX });
+        await using var harness = CreateHarness(data);
+        object[] changes = [new { remove_category = new { category = "Printers > Laser" } }];
+
+        // Act
+        var dryRun = await ApplyAsync(harness, CatalogBuilder(), CatalogX, changes);
+        var approved = await ApplyAsync(harness, CatalogBuilder(), CatalogX, changes, dryRun: false);
+
+        // Assert
+        var warnings = GetWarnings(dryRun.EnsureSucceeded().Json);
+        Assert.Contains("This category is linked into catalog 'Virtual V' (1 link): the link goes with it, and that catalog no longer shows it.", warnings);
+        Assert.Contains("1 category of catalog 'LEAK-Y Catalog' linked into it loses its link, and stays in its own catalog.", warnings);
+        Assert.Contains("1 product of catalog 'LEAK-Y Catalog' linked into it loses its link, and stays where it is filed.", warnings);
+        Assert.Contains("It also deletes 1 product or variation of catalog 'LEAK-Y Catalog' filed under this category.", warnings);
+        var approvedWarnings = GetWarnings(approved.EnsureSucceeded().Json);
+        Assert.Contains("It also deletes products of other catalogs filed under this category.", approvedWarnings);
+        Assert.Contains("The links into and out of this category go with it.", approvedWarnings);
     }
 
     // The approved run's answer is kept for the requester: of other catalogs it names and counts nothing.

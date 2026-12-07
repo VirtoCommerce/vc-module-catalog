@@ -55,15 +55,19 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
         return rows.PickExamples(x => x.Product.Code, x => x.IsNewProduct ? null : x.Product.Id);
     }
 
-    // A SKU two examples share gets the product's id too: the approvals screen keys its rows by the field.
-    public virtual IList<ProductSetupRow> AddExamples(McpChangePreview preview, IList<ProductSetupRow> rows, Func<ProductSetupRow, (string Now, string After)> describe)
+    // A SKU two examples share gets the product's id too: the approvals screen keys its rows by the field. getDetails
+    // gives the field changes listed under an example's line, by the example's place among the examples; each is
+    // named by the line's field and its own, such as "X-100 price.USD.list".
+    public virtual IList<ProductSetupRow> AddExamples(McpChangePreview preview, IList<ProductSetupRow> rows, Func<ProductSetupRow, (string Now, string After)> describe,
+        Func<ProductSetupRow, int, IList<McpFieldChange>> getDetails = null)
     {
         var examples = Pick(rows);
         var repeated = examples.GroupBy(x => x.Product.Code, StringComparer.OrdinalIgnoreCase).Where(x => x.Count() > 1).Select(x => x.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var row in examples)
+        for (var i = 0; i < examples.Count; i++)
         {
+            var row = examples[i];
             var (now, after) = describe(row);
 
             // Not by AddChange, which leaves out a change whose values are equal: a product may be named as what
@@ -73,6 +77,15 @@ public class ProductChangeExamples(IItemService itemService, ProductCategoryPath
             change.From = now.ShortenText();
             change.To = after;
             preview.Changes.Add(change);
+
+            foreach (var detail in getDetails?.Invoke(row, i) ?? [])
+            {
+                var line = AbstractTypeFactory<McpFieldChange>.TryCreateInstance();
+                line.Field = $"{change.Field} {detail.Field}";
+                line.From = detail.From;
+                line.To = detail.To;
+                preview.Changes.Add(line);
+            }
         }
 
         if (examples.Count < rows.Count)

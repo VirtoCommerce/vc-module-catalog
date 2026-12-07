@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using VirtoCommerce.MCP.Core.Models;
 
 namespace VirtoCommerce.CatalogModule.MCP.Models;
@@ -19,8 +18,6 @@ public class ProductSavePreview : McpChangePreview
 
     // Image names the rows give; the job links those whose files were uploaded.
     public int ImageCount { get; set; }
-
-    public IList<ProductRowChanges> Rows { get; set; }
 
     public string SoldBy { get; set; }
 

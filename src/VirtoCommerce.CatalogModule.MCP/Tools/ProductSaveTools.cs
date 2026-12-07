@@ -90,8 +90,8 @@ public class ProductSaveTools(
         var payload = CreatePayload<ProductSaveJobPayload>(context, view, requesterId);
         payload.Products = payload.PendingChangeId == null ? products : null;
 
-        return await EnqueueAsync<ProductSaveJob>(context, payload, string.Create(CultureInfo.InvariantCulture,
-            $"Save {products.Count:N0} products in store '{view.Store.Name}'"), products.Count);
+        return await EnqueueAsync<ProductSaveJob>(context, payload, $"Save {ProductRowTexts.CountProducts(products.Count)} in store '{view.Store.Name}'",
+            products.Count);
     }
 
     protected virtual void CheckArguments(int? expectedCount, List<JsonElement> products, string productsFile)
@@ -107,7 +107,7 @@ public class ProductSaveTools(
             throw new McpException("products is empty: send the rows, each { \"sku\": ..., ... }, and their number as expected_count.");
         }
 
-        CheckCount(expectedCount, products.Count, MaxRows, "rows", "holds", "sent");
+        CheckCount(expectedCount, products.Count, MaxRows, "row", "rows", "holds", "sent");
     }
 
     protected override string GetNothingToChangeMessage(IList<ProductSetupRow> rows)
@@ -147,8 +147,9 @@ public class ProductSaveTools(
         preview.Summary = GetSummary(preview, await examples.CountByCategoryAsync(view, changed, _ => 0));
         preview.Warnings.Add(preview.Summary);
 
-        var shown = examples.AddExamples(preview, changed, x => (x.IsNewProduct ? null : GetNameBefore(x), GetAfter(x)));
-        preview.Rows = shown.Take(MaxRowsShown).Select(CreateChanges).ToList();
+        // The first examples list their field changes too, so the approver sees the values the agent sees.
+        examples.AddExamples(preview, changed, x => (x.IsNewProduct ? null : GetNameBefore(x), GetAfter(x)),
+            (row, index) => index < MaxRowsShown ? GetRowChanges(preview, row) : null);
 
         AddRefusedWarnings(preview, refused);
         AddPartWarnings(preview, saved);
@@ -215,19 +216,21 @@ public class ProductSaveTools(
         return $"updated: {fields.JoinShortened(MaxFieldsNamed)}";
     }
 
-    // Long texts cut here: a change records them whole.
-    protected static ProductRowChanges CreateChanges(ProductSetupRow row)
+    // Up to 30 changes of a row, else its first 20 and a note that counts them all. Long texts cut here: a change
+    // records them whole.
+    protected virtual IList<McpFieldChange> GetRowChanges(ProductSavePreview preview, ProductSetupRow row)
     {
         var all = row.Plans.Values.SelectMany(x => x.Changes).ToList();
         var shown = all.ShortenList();
-        var changes = AbstractTypeFactory<ProductRowChanges>.TryCreateInstance();
-        changes.Row = row.Number;
-        changes.Sku = row.Sku;
-        changes.Action = row.IsNewProduct ? "create" : "update";
-        changes.Changes = shown.Select(ShortenChange).ToList();
-        changes.MoreChanges = shown.Count < all.Count ? all.Count - shown.Count : null;
 
-        return changes;
+        if (shown.Count < all.Count)
+        {
+            preview.Warnings.Add(string.Create(CultureInfo.InvariantCulture,
+                $"The table shows {shown.Count:N0} of the {all.Count:N0} changes of {row.Sku}; every one is in the arguments, which an " +
+                $"approver sees whole in Agent approvals."));
+        }
+
+        return shown.Select(ShortenChange).ToList();
     }
 
     protected static McpFieldChange ShortenChange(McpFieldChange change)

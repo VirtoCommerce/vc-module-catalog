@@ -760,6 +760,7 @@ public class CatalogChangePlanner(
     protected virtual async Task<IList<string>> GetCategoryRemovalWarningsAsync(CatalogDraft draft, string label, CategoryRemovalLoss loss)
     {
         var catalogId = draft.Catalog.Id;
+        var (these, them) = GetCategoryWords(loss);
         var parts = new List<string>();
 
         if (loss.CategoryIds.Count > 1)
@@ -779,7 +780,7 @@ public class CatalogChangePlanner(
 
         if (loss.Properties.Count > 0)
         {
-            parts.Add($"{Count(loss.Properties.Count, "property", "properties")} defined on them " +
+            parts.Add($"{Count(loss.Properties.Count, "property", "properties")} defined on {them} " +
                 $"({string.Join(", ", loss.Properties.Distinct(StringComparer.OrdinalIgnoreCase))})");
         }
 
@@ -801,12 +802,12 @@ public class CatalogChangePlanner(
         {
             if (otherProducts.Count > 0)
             {
-                warnings.Add("It also deletes products of other catalogs filed under these categories.");
+                warnings.Add($"It also deletes products of other catalogs filed under {these}.");
             }
 
             if (loss.LinksOut.Count + loss.LinksIn.Count + loss.ProductLinks.Count > 0)
             {
-                warnings.Add("The links into and out of these categories go with them.");
+                warnings.Add($"The links into and out of {these} go with {them}.");
             }
         }
 
@@ -826,6 +827,7 @@ public class CatalogChangePlanner(
         var categoriesReadable = (await access.GetReadableCatalogIdsAsync(draft.User, catalogs, CatalogPermissions.CategoriesRead)).Append(catalogId).ToList();
         var names = catalogs.ToDictionary(x => x.Id, x => x.Name, StringComparer.OrdinalIgnoreCase);
         names[catalogId] = draft.Catalog.Name;
+        var (these, them) = GetCategoryWords(loss);
 
         var warnings = new List<string>();
         var leftOut = false;
@@ -835,7 +837,7 @@ public class CatalogChangePlanner(
             if (productsReadable.ContainsIgnoreCase(id))
             {
                 var count = CountOf(loss.Products, id) + CountOf(loss.Variations, id);
-                warnings.Add($"It also deletes {CountItems(count)} of catalog '{names.GetValueOrDefault(id, id)}' filed under these categories.");
+                warnings.Add($"It also deletes {CountItems(count)} of catalog '{names.GetValueOrDefault(id, id)}' filed under {these}.");
             }
             else
             {
@@ -847,8 +849,9 @@ public class CatalogChangePlanner(
         {
             if (categoriesReadable.ContainsIgnoreCase(id))
             {
-                warnings.Add($"These categories are linked into catalog '{names.GetValueOrDefault(id, id)}' ({Count(count, "link", "links")}): the links go " +
-                    "with them, and that catalog no longer shows them.");
+                warnings.Add($"{(loss.CategoryIds.Count == 1 ? "This category is" : "These categories are")} linked into catalog " +
+                    $"'{names.GetValueOrDefault(id, id)}' ({Count(count, "link", "links")}): {(count == 1 ? "the link goes" : "the links go")} with {them}, " +
+                    $"and that catalog no longer shows {them}.");
             }
             else
             {
@@ -860,7 +863,7 @@ public class CatalogChangePlanner(
         {
             if (categoriesReadable.ContainsIgnoreCase(id))
             {
-                warnings.Add(DescribeLinksIn(names.GetValueOrDefault(id, id), count));
+                warnings.Add(DescribeLinksIn(names.GetValueOrDefault(id, id), count, loss));
             }
             else
             {
@@ -872,7 +875,7 @@ public class CatalogChangePlanner(
         {
             if (productsReadable.ContainsIgnoreCase(id))
             {
-                warnings.Add($"{Count(count, "product", "products")} of catalog '{names.GetValueOrDefault(id, id)}' linked into them " +
+                warnings.Add($"{Count(count, "product", "products")} of catalog '{names.GetValueOrDefault(id, id)}' linked into {them} " +
                     $"{(count == 1 ? "loses its link, and stays where it is filed" : "lose their links, and stay where they are filed")}.");
             }
             else
@@ -889,11 +892,17 @@ public class CatalogChangePlanner(
         return warnings;
     }
 
-    protected virtual string DescribeLinksIn(string catalogName, int count)
+    protected virtual string DescribeLinksIn(string catalogName, int count, CategoryRemovalLoss loss)
     {
         var (lose, stay) = count == 1 ? ("loses its link", "stays in its") : ("lose their links", "stay in their");
 
-        return $"{Count(count, "category", "categories")} of catalog '{catalogName}' linked into them {lose}, and {stay} own catalog.";
+        return $"{Count(count, "category", "categories")} of catalog '{catalogName}' linked into {GetCategoryWords(loss).Them} {lose}, and {stay} own catalog.";
+    }
+
+    // The categories a removal deletes: the named one with its subcategories, or the named one alone.
+    protected static (string These, string Them) GetCategoryWords(CategoryRemovalLoss loss)
+    {
+        return loss.CategoryIds.Count == 1 ? ("this category", "it") : ("these categories", "them");
     }
 
     // The platform deletes the values by the property's name on every product of the catalog, or every category, so the

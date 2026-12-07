@@ -150,7 +150,7 @@ public class ProductActionTools(
             throw new McpException("skus is empty: name the products, each by its SKU, and their number as expected_count.");
         }
 
-        CheckCount(expectedCount, skus.Length, MaxProducts, "products", "names", "named");
+        CheckCount(expectedCount, skus.Length, MaxProducts, "product", "products", "names", "named");
 
         return mode;
     }
@@ -250,13 +250,15 @@ public class ProductActionTools(
 
     protected virtual string GetSummary(string action, string mode, ProductActionPreview preview, string categories)
     {
-        var count = ProductRowTexts.CountProducts(preview.DeleteCount ?? preview.ChangeCount ?? 0);
+        var number = preview.DeleteCount ?? preview.ChangeCount ?? 0;
+        var count = ProductRowTexts.CountProducts(number);
+        var (them, their) = number == 1 ? ("it", "its") : ("them", "their");
         var summary = action switch
         {
-            ProductActions.Delete when preview.VariationCount > 0 => $"Deletes {count} and their {CountVariations(preview.VariationCount.Value)}.",
+            ProductActions.Delete when preview.VariationCount > 0 => $"Deletes {count} and {their} {CountVariations(preview.VariationCount.Value)}.",
             ProductActions.Delete => $"Deletes {count}.",
-            ProductActions.TakeOffSale when mode == ProductActions.Hidden => $"Hides {count}: the storefront does not list them.",
-            ProductActions.TakeOffSale => $"Makes {count} not buyable: the storefront lists them.",
+            ProductActions.TakeOffSale when mode == ProductActions.Hidden => $"Hides {count}: the storefront does not list {them}.",
+            ProductActions.TakeOffSale => $"Makes {count} not buyable: the storefront lists {them}.",
             _ => $"Puts {count} on sale.",
         };
         summary += $" By category: {categories}.";

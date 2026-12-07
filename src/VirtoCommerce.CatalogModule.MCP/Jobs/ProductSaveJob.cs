@@ -233,6 +233,13 @@ public class ProductSaveJob(
             return null;
         }
 
+        if (ids.Count == 1)
+        {
+            return indexed == 1
+                ? "The product created or updated is in the search index now."
+                : "The product created or updated is not in the search index yet; it follows as the index catches up.";
+        }
+
         return string.Create(CultureInfo.InvariantCulture,
             $"{indexed:N0} of the {ids.Count:N0} products created or updated are in the search index now; the rest follow as the index catches up.");
     }

@@ -37,8 +37,8 @@ public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher j
         return (requesterId, requester, requesterView);
     }
 
-    // items, holds, given: the words of the refusal, such as "rows", "holds" and "sent".
-    protected virtual void CheckCount(int? expectedCount, int count, int maxCount, string items, string holds, string given)
+    // item, items, holds, given: the words of the refusal, such as "row", "rows", "holds" and "sent".
+    protected virtual void CheckCount(int? expectedCount, int count, int maxCount, string item, string items, string holds, string given)
     {
         if (expectedCount == null)
         {
@@ -47,8 +47,11 @@ public abstract class ProductBulkTools(CatalogAccess access, IMcpJobDispatcher j
 
         if (expectedCount != count)
         {
-            throw new McpException(string.Create(CultureInfo.InvariantCulture,
-                $"expected {expectedCount:N0} {items}, received {count:N0}: {items} were lost on the way. Send the call again."));
+            var expected = string.Create(CultureInfo.InvariantCulture, $"expected {expectedCount:N0} {(expectedCount == 1 ? item : items)}, received {count:N0}");
+
+            throw new McpException(count < expectedCount
+                ? $"{expected}: {items} were lost on the way. Send the call again."
+                : $"{expected}: the call holds more {items} than expected_count says. Send the call again with the right count.");
         }
 
         if (count > maxCount)
