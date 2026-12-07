@@ -203,6 +203,24 @@ A catalog manager who works through an AI agent needs these permissions (Securit
 
 Limit the catalog permissions to some catalogs (`SelectedCatalogScope`) and `store:read` to some stores (`StoreSelectedScope`) to let the agent work with those only. `catalog:create`, the two property permissions and Pricing's permissions count only when granted globally. A store's filters (`filtering`) need `catalog:BrowseFilters:Read` and `catalog:BrowseFilters:Update`, which the store administrator's role in the Store module has. The approver needs `mcp:approve` and the same permissions, because an approved change runs as the approver.
 
+### An example routine: adding products to a store
+
+The module ships no routines: each person keeps their own in their assistant, for example as a skill. One to copy and adapt:
+
+```text
+Add products to a store with the Virto Commerce catalog tools.
+1. Read get_catalog_overview and ask me which store. Read get_catalog_structure of the catalog it sells from.
+2. Map each product I give you (a list or a file) to a row of save_products: SKU, name, the category by its path,
+   properties, description, images, price and stock. Ask me about anything that does not map; never invent a value.
+3. Upload each image from my computer with upload_product_image first.
+4. Call save_products with dryRun and expected_count. Show me the summary, the examples and every refused row with
+   its reason. Fix what I tell you to, and repeat the dry run.
+5. When I confirm, call it again without dryRun. It waits in Agent approvals: tell me so. After the approval, follow
+   the job with get_job_status and show me its result.
+6. When the products are in the search index, check them with find_products_not_for_sale and tell me what still
+   keeps any of them from being bought, with the back-office links.
+```
+
 ### A module's part of a product's setup
 
 A product's setup is made of parts that modules plug into a contract in Catalog.Core: Catalog never references them, and owns the `product` part. `get_product` shows a product in the shape `save_products` takes, each part's section under its name. A module adds its part in its `Initialize`:
