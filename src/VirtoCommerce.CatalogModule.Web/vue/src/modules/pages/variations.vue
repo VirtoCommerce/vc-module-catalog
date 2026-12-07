@@ -113,11 +113,12 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     permissions: ["catalog:delete", "catalog:products:delete"],
     disabled: !selection.value.length,
     async clickHandler() {
-      if (!(await showConfirmation(t("CATALOG.VARIATIONS.DELETE_CONFIRM", { count: selection.value.length })))) return;
-      await closeChildren();
-      await api.products.deleteProduct(selection.value.map((v) => v.id!));
-      selection.value = [];
-      await reload();
+      await closeChildren(async () => {
+        if (!(await showConfirmation(t("CATALOG.VARIATIONS.DELETE_CONFIRM", { count: selection.value.length })))) return;
+        await api.products.deleteProduct(selection.value.map((v) => v.id!));
+        selection.value = [];
+        await reload();
+      });
     },
   },
 ]);
