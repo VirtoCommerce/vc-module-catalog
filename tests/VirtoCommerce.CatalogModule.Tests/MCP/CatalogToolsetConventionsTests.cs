@@ -26,6 +26,25 @@ public class CatalogToolsetConventionsTests
     }
 
     [Fact]
+    public async Task AUserWithTheRolePermissions_SeesEveryCatalogTool()
+    {
+        // Arrange
+        await using var harness = CreateHarness(new CatalogToolsTestData());
+
+        // Act
+        var visible = harness.GetVisibleToolNames(McpTestUser.WithPermissions("catalog-manager", RolePermissions));
+
+        // Assert
+        Assert.Equal(
+        [
+            "apply_catalog_changes", "apply_virtual_catalog_changes", "create_virtual_catalog", "delete_products",
+            "find_products_not_for_sale", "get_catalog_overview", "get_catalog_structure", "get_product", "get_virtual_catalog",
+            "put_products_on_sale", "save_products", "search_products", "setup_catalog", "take_products_off_sale",
+            "upload_product_image",
+        ], visible);
+    }
+
+    [Fact]
     public async Task AManagerOfOneCatalog_SeesTheReadTools()
     {
         // Arrange

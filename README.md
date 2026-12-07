@@ -24,6 +24,7 @@ The Catalog Module supports two types of catalogs - master and virtual.
 * Categories taxonomy
 * Full-text search engine
 * Enterprise ready - supports millions of the products
+* Catalog management with an AI agent (MCP)
 
 ## Configuration
 
@@ -161,6 +162,56 @@ theme.
   `catalog:BrowseFilters:Update` permissions; saving an unknown field returns `400`.
 - **Storefront:** both settings are public, so they are exposed as store module settings and drive the scanner button
   and the matching mode.
+
+## Catalog management with an AI agent (MCP)
+
+With the [MCP module](https://github.com/VirtoCommerce/vc-module-mcp) installed (an optional dependency), an AI assistant connected to the platform's `/admin/mcp` endpoint sets up catalogs, adds and updates products from rows, uploads their images and keeps products on sale. It sees a store's products as the storefront does, from the search index, and checks each product with every installed part of a product's setup: Catalog's content, category and flags, and the price and stock that the Pricing and Inventory modules add. A person sees only the catalogs and stores their permissions allow, including permissions limited to catalogs with `SelectedCatalogScope` and to stores with `StoreSelectedScope`.
+
+| Tool | What it does |
+|------|--------------|
+| `get_catalog_overview` | Start here: the stores the user manages, each with its catalog, the physical catalogs it sells products of, and exact search-index figures of its products: in the index, listed, hidden, outside their dates. |
+| `get_catalog_structure` | A catalog's category tree, level by level, with the categories linked into it and the properties each category adds. |
+| `get_virtual_catalog` | A virtual catalog's own categories, each with the categories and products it links. |
+| `search_products` | A store's products in the search index, by keyword or category, a page at a time, with whether customers can buy each one. |
+| `get_product` | One product in the shape `save_products` takes, with each installed part's section, such as its prices and stock; whether it can be bought, and the findings that say why not and how to fix it. |
+| `find_products_not_for_sale` | The products customers cannot buy, and why: up to 100 named SKUs, or one window of a store's products per call. |
+| `setup_catalog` | Sets up a physical catalog's category tree and its categories' properties. What exists stays, so a repeat changes nothing. |
+| `apply_catalog_changes` | Adds, renames, moves and removes categories, and adds, changes and removes properties, in one call. The preview of a removal says what it deletes. |
+| `create_virtual_catalog` | Creates a virtual catalog: its own categories, and links that bring categories and products of physical catalogs into it without copying them. |
+| `apply_virtual_catalog_changes` | Changes a virtual catalog's own categories and its links. |
+| `save_products` | Adds and updates a store's products by SKU, from rows that also carry the sections of the other parts, such as `price` and `stock`. Up to 5,000 rows a call, with their count stated. |
+| `upload_product_image` | Uploads one image for a SKU, which `save_products` then links: JPEG, PNG, GIF or WebP, up to 10 MB. It changes no product, so it needs no approval. |
+| `delete_products` | Deletes products by SKU, each with its variations, prices and stock. |
+| `take_products_off_sale` | Hides products, or keeps them listed but not buyable. Nothing is deleted. |
+| `put_products_on_sale` | Makes products active and buyable, and refuses each one that something else keeps from being bought, with the reasons. |
+
+Every change waits in Agent approvals until a person with `mcp:approve` approves it, except `upload_product_image`. A dry run returns the same preview and changes nothing, and refuses what the save would refuse. `save_products`, `delete_products` and the two sale tools run as a background job after approval: the MCP module's `get_job_status` follows the job and returns its result, which names every refused row. An approved change runs as its approver and carries out only what both the requester and the approver may do; its answer, which the requester reads too, names nothing only the approver may read. The storefront shows a change after the search index updates, and the answers say so.
+
+With the Inventory module, the toolset also has `list_fulfillment_centers` and `set_up_fulfillment_center`. In the store admin toolset of the [Store module](https://github.com/VirtoCommerce/vc-module-store), Catalog owns two parts of a store's setup: `catalog`, the store's catalog, and `filtering`, the storefront's filters on the store's category and search pages: `"filtering": { "filters": [ ... ] }`, the complete list in the order shown, each a value filter (`{ "property": "Brand" }`), a `range` on a number, integer or measure property, or a `price_range` in a currency of the store.
+
+A file of rows or an image on the user's computer reaches the tools whole through a client hook, such as the sample [Claude Code hook](samples/claude-code-file-hook).
+
+### The role
+
+A catalog manager who works through an AI agent needs these permissions (Security > Roles):
+
+```json
+["catalog:access", "catalog:read", "catalog:create", "catalog:update", "catalog:delete", "catalog:categories:create", "catalog:categories:link", "catalog:products:create", "catalog:products:link", "catalog:metadata-property:edit", "catalog:dictionary-property:edit", "store:read", "platform:asset:create", "pricing:access", "pricing:read", "pricing:create", "pricing:update", "inventory:access", "inventory:read", "inventory:update", "inventory:fulfillment:read", "inventory:fulfillment:edit", "mcp:audit:read"]
+```
+
+`catalog:read` and `store:read` open the read tools, `catalog:categories:create` opens `setup_catalog`, `catalog:update` the tools that change catalogs and products, `catalog:create` `create_virtual_catalog`, `catalog:delete` `delete_products`, and `platform:asset:create` `upload_product_image`. Each object is then checked as the REST API checks it, on its own catalog: categories and products with their own permissions, each falling back to the catalog permission of the same verb. Adding a product needs `catalog:products:create` itself, and a link in a virtual catalog `catalog:categories:link` or `catalog:products:link`. A property's settings need `catalog:metadata-property:edit`, and its dictionary values `catalog:dictionary-property:edit`. The `pricing` and `inventory` permissions read and save a row's prices and stock, and `pricing:create` adds a price list when none reaches the store. `inventory:fulfillment:read` and `inventory:fulfillment:edit` open Inventory's two tools; linking a center to a store also needs `store:update`. `catalog:access`, `pricing:access`, `inventory:access` and `mcp:audit:read` open the screens the answers link to and the **Agent audit log**.
+
+Limit the catalog permissions to some catalogs (`SelectedCatalogScope`) and `store:read` to some stores (`StoreSelectedScope`) to let the agent work with those only. `catalog:create`, the two property permissions and Pricing's permissions count only when granted globally. A store's filters (`filtering`) need `catalog:BrowseFilters:Read` and `catalog:BrowseFilters:Update`, which the store administrator's role in the Store module has. The approver needs `mcp:approve` and the same permissions, because an approved change runs as the approver.
+
+### A module's part of a product's setup
+
+A product's setup is made of parts that modules plug into a contract in Catalog.Core: Catalog never references them, and owns the `product` part. `get_product` shows a product in the shape `save_products` takes, each part's section under its name. A module adds its part in its `Initialize`:
+
+```csharp
+serviceCollection.AddProductSetupPart<PriceProductSetupPart>();
+```
+
+The last registration of a name wins, so a solution overrides a part with its subclass. A part implements `IProductSetupPart` and the duties it covers: `IProductSetupState` (its state, in the shape of its section), `IProductSetupCheck` (what keeps a product from being bought) and `IProductSetupSection` (its section of a product row, planned and applied). `IProductSetupService` runs the parts for a store's products; it checks no permissions, as the tools do.
 
 ## Documentation
 * [Catalog module user documentation](https://docs.virtocommerce.org/platform/user-guide/catalog/overview/)

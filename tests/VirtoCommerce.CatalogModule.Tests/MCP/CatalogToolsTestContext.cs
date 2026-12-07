@@ -89,6 +89,16 @@ public static class CatalogToolsTestContext
     // The permissions that cannot be limited to catalogs.
     public static readonly string[] GlobalPropertyPermissions = ["catalog:metadata-property:edit", "catalog:dictionary-property:edit"];
 
+    // The catalog manager's role, as the README writes it down.
+    public static readonly string[] RolePermissions =
+    [
+        "catalog:access", "catalog:read", "catalog:create", "catalog:update", "catalog:delete", "catalog:categories:create",
+        "catalog:categories:link", "catalog:products:create", "catalog:products:link", "catalog:metadata-property:edit",
+        "catalog:dictionary-property:edit", "store:read", "platform:asset:create", "pricing:access", "pricing:read", "pricing:create",
+        "pricing:update", "inventory:access", "inventory:read", "inventory:update", "inventory:fulfillment:read",
+        "inventory:fulfillment:edit", "mcp:audit:read",
+    ];
+
     // The catalog manager role's catalog permissions, granted globally.
     public static ClaimsPrincipal CatalogBuilder()
     {
