@@ -32,11 +32,9 @@
         mobile-role="status"
       >
         <template #body="{ data }">
-          <div class="tw-inline-flex">
-            <VcStatus :variant="data.isVirtual ? 'info' : 'success'">
-              {{ $t(data.isVirtual ? "CATALOG.CATALOGS.VIRTUAL" : "CATALOG.CATALOGS.REAL") }}
-            </VcStatus>
-          </div>
+          <VcStatus :variant="data.isVirtual ? 'info' : 'success'">
+            {{ $t(data.isVirtual ? "CATALOG.CATALOGS.VIRTUAL" : "CATALOG.CATALOGS.REAL") }}
+          </VcStatus>
         </template>
       </VcColumn>
       <VcColumn
@@ -148,15 +146,16 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     permissions: "catalog:delete",
     disabled: !selection.value.length,
     async clickHandler() {
-      if (!(await showConfirmation(t("CATALOG.CATALOGS.DELETE_CONFIRM", { count: selection.value.length })))) return;
-      loading.value = true;
-      try {
-        await closeChildren();
-        for (const c of selection.value) await api.catalogs.deleteCatalog(c.id!);
-      } finally {
-        selection.value = [];
-        await load();
-      }
+      await closeChildren(async () => {
+        if (!(await showConfirmation(t("CATALOG.CATALOGS.DELETE_CONFIRM", { count: selection.value.length })))) return;
+        loading.value = true;
+        try {
+          for (const c of selection.value) await api.catalogs.deleteCatalog(c.id!);
+        } finally {
+          selection.value = [];
+          await load();
+        }
+      });
     },
   },
 ]);

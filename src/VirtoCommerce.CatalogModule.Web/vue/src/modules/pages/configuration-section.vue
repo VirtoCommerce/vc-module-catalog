@@ -81,27 +81,25 @@
           :header="$t('CATALOG.CONFIG.OPTIONS')"
         >
           <template #actions>
-            <div @click.stop>
-              <div class="property-values__actions">
-                <VcButton
-                  v-if="item.type === 'Product'"
-                  size="sm"
-                  variant="secondary"
-                  icon="lucide-plus"
-                  @click="addProducts"
-                >
-                  {{ $t("CATALOG.CONFIG.ADD_PRODUCTS") }}
-                </VcButton>
-                <VcButton
-                  size="sm"
-                  variant="secondary"
-                  icon="lucide-trash-2"
-                  :disabled="!selected.length"
-                  @click="removeSelected"
-                >
-                  {{ $t("CATALOG.TOOLBAR.DELETE") }}
-                </VcButton>
-              </div>
+            <div class="property-values__actions">
+              <VcButton
+                v-if="item.type === 'Product'"
+                size="sm"
+                variant="secondary"
+                icon="lucide-plus"
+                @click="addProducts"
+              >
+                {{ $t("CATALOG.CONFIG.ADD_PRODUCTS") }}
+              </VcButton>
+              <VcButton
+                size="sm"
+                variant="secondary"
+                icon="lucide-trash-2"
+                :disabled="!selected.length"
+                @click="removeSelected"
+              >
+                {{ $t("CATALOG.TOOLBAR.DELETE") }}
+              </VcButton>
             </div>
           </template>
           <div class="catalog-card">
@@ -165,12 +163,12 @@
                 :title="$t('CATALOG.MEASURES.DEFAULT')"
               >
                 <template #body="{ data }">
-                  <div
+                  <VcStatus
                     v-if="data.isDefault"
-                    class="tw-inline-flex"
+                    variant="success"
                   >
-                    <VcStatus variant="success">{{ $t("CATALOG.MEASURES.DEFAULT") }}</VcStatus>
-                  </div>
+                    {{ $t("CATALOG.MEASURES.DEFAULT") }}
+                  </VcStatus>
                 </template>
               </VcColumn>
             </VcDataTable>
@@ -321,8 +319,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
       // only Product and predefined-text sections have options
       if (!showOptions.value) section.options = [];
       options.value?.onApply(section);
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

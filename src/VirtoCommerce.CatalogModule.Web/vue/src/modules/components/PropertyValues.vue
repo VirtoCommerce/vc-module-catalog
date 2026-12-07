@@ -4,27 +4,25 @@
     is-collapsable
   >
     <template #actions>
-      <div @click.stop>
-        <div class="property-values__actions">
-          <VcSelect
-            v-if="languages.length > 1"
-            v-model="currentLanguage"
-            class="property-values__lang"
-            size="small"
-            :options="options(languages)"
-            :clearable="false"
-            :aria-label="$t('CATALOG.FIELDS.LANGUAGE')"
-          />
-          <VcButton
-            v-if="manageHandler"
-            size="sm"
-            variant="secondary"
-            icon="lucide-settings-2"
-            @click="manageHandler"
-          >
-            {{ $t("CATALOG.PROPERTIES.MANAGE") }}
-          </VcButton>
-        </div>
+      <div class="property-values__actions">
+        <VcSelect
+          v-if="languages.length > 1"
+          v-model="currentLanguage"
+          class="property-values__lang"
+          size="small"
+          :options="options(languages)"
+          :clearable="false"
+          :aria-label="$t('CATALOG.FIELDS.LANGUAGE')"
+        />
+        <VcButton
+          v-if="manageHandler"
+          size="sm"
+          variant="secondary"
+          icon="lucide-settings-2"
+          @click="manageHandler"
+        >
+          {{ $t("CATALOG.PROPERTIES.MANAGE") }}
+        </VcButton>
       </div>
     </template>
     <div class="property-values">
@@ -80,7 +78,7 @@
           v-else
           class="property-values__control"
           :property="property"
-          :model-value="valueOf(property)"
+          :model-value="getPropertyValue(property, currentLanguage)"
           :options-getter="loadDictionaries"
           :measurements-getter="loadMeasurements"
           :required="!!property.required"
@@ -251,19 +249,8 @@ const { getPropertyValue, setPropertyValue, loadDictionaries, loadMeasurements }
   },
 });
 
-// VcMultivalue (non-dictionary multivalue) labels its chips by `title`, the property values carry `value`
-const isFreeMultivalue = (p: Property) => !!p.multivalue && !p.dictionary;
-function valueOf(property: Property) {
-  const value = getPropertyValue(property, currentLanguage.value);
-  return isFreeMultivalue(property) && Array.isArray(value)
-    ? value.map((v) => ({ ...(v as object), title: (v as { value?: unknown }).value }))
-    : value;
-}
-
 function onChange(property: Property, ev: unknown) {
   const change = (ev && typeof ev === "object" && "value" in ev ? { ...ev } : { value: ev }) as { value: unknown };
-  if (isFreeMultivalue(property) && Array.isArray(change.value))
-    change.value = change.value.map(({ title, ...v }: { title?: unknown; value?: unknown }) => ({ ...v, value: v.value ?? title }));
   setPropertyValue({ property, ...change } as Parameters<typeof setPropertyValue>[0]);
   // an edited value overrides the inherited one; the server skips inherited values on save (legacy property2)
   property.values?.forEach((v) => (v.isInherited = false));

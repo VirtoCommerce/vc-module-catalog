@@ -32,11 +32,9 @@
         :title="$t('CATALOG.FIELDS.STATUS')"
       >
         <template #body="{ data }">
-          <div class="tw-inline-flex">
-            <VcStatus :variant="data.isActive ? 'success' : 'warning'">
-              {{ $t(data.isActive ? "CATALOG.SEO.ACTIVE" : "CATALOG.SEO.INACTIVE") }}
-            </VcStatus>
-          </div>
+          <VcStatus :variant="data.isActive ? 'success' : 'warning'">
+            {{ $t(data.isActive ? "CATALOG.SEO.ACTIVE" : "CATALOG.SEO.INACTIVE") }}
+          </VcStatus>
         </template>
       </VcColumn>
     </VcDataTable>

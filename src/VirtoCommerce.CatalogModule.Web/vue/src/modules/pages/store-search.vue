@@ -48,16 +48,14 @@
           is-collapsable
         >
           <template #actions>
-            <div @click.stop>
-              <VcButton
-                size="sm"
-                variant="secondary"
-                icon="lucide-plus"
-                @click="editSorting()"
-              >
-                {{ $t("CATALOG.STORE.ADD_SORTING") }}
-              </VcButton>
-            </div>
+            <VcButton
+              size="sm"
+              variant="secondary"
+              icon="lucide-plus"
+              @click="editSorting()"
+            >
+              {{ $t("CATALOG.STORE.ADD_SORTING") }}
+            </VcButton>
           </template>
           <div class="catalog-card">
             <div class="catalog-card__hint">{{ $t("CATALOG.STORE.SORTING_HINT") }}</div>

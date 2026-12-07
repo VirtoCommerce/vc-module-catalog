@@ -62,8 +62,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     disabled: !form.isModified.value,
     clickHandler() {
       options.value?.onApply({ ...item.value });
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);
