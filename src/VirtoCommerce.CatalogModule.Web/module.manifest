@@ -15,7 +15,7 @@
     <dependency id="VirtoCommerce.MCP" version="3.1006.0-alpha.36-vcst-6920-catalog-manager-toolset" optional="true" />
     <dependency id="VirtoCommerce.Search" version="3.1010.0" />
     <dependency id="VirtoCommerce.Seo" version="3.1006.0" />
-    <dependency id="VirtoCommerce.Store" version="3.1018.0-alpha.835-vcst-6920-catalog-manager-toolset" />
+    <dependency id="VirtoCommerce.Store" version="3.1019.0-alpha.840-vcst-6920-catalog-manager-toolset" />
   </dependencies>
 
   <title>Catalog</title>

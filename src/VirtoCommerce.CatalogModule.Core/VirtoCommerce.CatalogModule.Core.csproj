@@ -19,6 +19,6 @@
     <PackageReference Include="VirtoCommerce.Platform.Core" Version="3.1109.0" />
     <PackageReference Include="VirtoCommerce.SearchModule.Core" Version="3.1010.0" />
     <PackageReference Include="VirtoCommerce.Seo.Core" Version="3.1006.0" />
-    <PackageReference Include="VirtoCommerce.StoreModule.Core" Version="3.1018.0-alpha.835-vcst-6920-catalog-manager-toolset" />
+    <PackageReference Include="VirtoCommerce.StoreModule.Core" Version="3.1019.0-alpha.840-vcst-6920-catalog-manager-toolset" />
   </ItemGroup>
 </Project>
