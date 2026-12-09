@@ -5,7 +5,7 @@
     <NoWarn>1591</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="VirtoCommerce.MCP.Core" Version="3.1006.0-alpha.36-vcst-6920-catalog-manager-toolset" />
+    <PackageReference Include="VirtoCommerce.MCP.Core" Version="3.1006.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VirtoCommerce.CatalogModule.Data\VirtoCommerce.CatalogModule.Data.csproj" />
