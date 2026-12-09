@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading.Tasks;
+using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.MCP.Models;
+using VirtoCommerce.CatalogModule.MCP.Tools;
+using VirtoCommerce.MCP.Core.Models;
+using VirtoCommerce.Platform.Core.Common;
+
+namespace VirtoCommerce.CatalogModule.MCP.Services;
+
+// Findings the user may not read become a note per part, and still decide whether the product can be bought, so every
+// user gets the same answer.
+public class ProductFindingRows(IProductSetupService setupService, CatalogAccess access)
+{
+    public virtual async Task<(IList<ProductFinding> Rows, IList<string> NotShown)> CreateAsync(ClaimsPrincipal user, CatalogProduct product,
+        IEnumerable<McpFinding> findings, string backOfficeLink)
+    {
+        var parts = setupService.GetParts();
+        var rows = new List<ProductFinding>();
+        var hidden = new List<(IProductSetupPart Part, McpFinding Finding)>();
+        var readable = new Dictionary<IProductSetupPart, bool>();
+
+        foreach (var finding in findings.Where(x => x.ObjectId.EqualsIgnoreCase(product.Id)).OrderBySeverity())
+        {
+            var part = parts.FirstOrDefault(x => x.Name.EqualsIgnoreCase(finding.Category));
+
+            // All the findings of a part show, or none do, so each part is decided once.
+            if (part != null && !readable.TryGetValue(part, out var canRead))
+            {
+                canRead = await access.CanReadPartAsync(user, part, product);
+                readable[part] = canRead;
+            }
+
+            if (part == null || readable[part])
+            {
+                rows.Add(Create(finding, product, backOfficeLink));
+            }
+            else
+            {
+                hidden.Add((part, finding));
+            }
+        }
+
+        var notShown = hidden
+            .GroupBy(x => x.Part)
+            .Select(x => GetNotShownNote(x.Key, x.Select(y => y.Finding).ToList()))
+            .ToList();
+
+        return (rows, notShown);
+    }
+
+    public virtual bool CanBeBought(CatalogProduct product, IEnumerable<McpFinding> findings)
+    {
+        return !findings.Any(x => x.ObjectId.EqualsIgnoreCase(product.Id) && setupService.BlocksSale(x));
+    }
+
+    public virtual ProductFinding Create(McpFinding finding, CatalogProduct product, string backOfficeLink)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+
+        var row = finding.CopyAs<ProductFinding>();
+        row.Sku = product.Code;
+        row.BlocksSale = setupService.BlocksSale(finding);
+        row.Fix = GetFix(finding, backOfficeLink);
+
+        return row;
+    }
+
+    protected virtual string GetFix(McpFinding finding, string backOfficeLink)
+    {
+        var tool = GetTool(finding);
+
+        return finding.GetFix(string.IsNullOrEmpty(tool) ? null : $"Tool: {tool}.", backOfficeLink);
+    }
+
+    protected virtual string GetTool(McpFinding finding)
+    {
+        if (!finding.Category.EqualsIgnoreCase(CatalogProductSetupPart.PartName))
+        {
+            return null;
+        }
+
+        return finding.Id switch
+        {
+            CatalogProductSetupPart.FindingIds.Inactive or CatalogProductSetupPart.FindingIds.NotBuyable => ProductActionTools.PutOnSaleToolName,
+            _ => null,
+        };
+    }
+
+    protected virtual string GetNotShownNote(IProductSetupPart part, IList<McpFinding> findings)
+    {
+        var count = findings.Count == 1 ? "1 finding" : $"{findings.Count} findings";
+        var blocking = findings.Count(setupService.BlocksSale);
+        var blockingText = blocking > 0 ? $", {blocking} blocking the sale" : string.Empty;
+
+        return $"{part.Title}: {count} not shown{blockingText} ({access.GetReadRequirement(part)})";
+    }
+}

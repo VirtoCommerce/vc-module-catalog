@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -30,10 +29,6 @@ namespace VirtoCommerce.CatalogModule.Web.Controllers.Api
         ISettingsManager settingsManager
         ) : Controller
     {
-        private const string _attributeType = "Attribute";
-        private const string _rangeType = "Range";
-        private const string _priceRangeType = "PriceRange";
-
         /// <summary>
         /// Get aggregation properties for store
         /// </summary>
@@ -83,41 +78,10 @@ namespace VirtoCommerce.CatalogModule.Web.Controllers.Api
                 return NoContent();
             }
 
-            // Add culture-specific aggregations for specific handling multivalue, multilanguage, non-dictionary properties.
-            // Look for details at PT-3044, VP-7549
-
             var catalogProperties = await propertyService.GetAllCatalogPropertiesAsync(store.Catalog);
             var defaultAggregationSize = await settingsManager.GetValueAsync<int>(ModuleConstants.Settings.Search.DefaultAggregationSize);
-
-            var browseFilterPropertiesList = new List<AggregationProperty>();
-            foreach (var aggregationProperty in browseFilterProperties)
-            {
-                aggregationProperty.Size ??= defaultAggregationSize;
-                browseFilterPropertiesList.Add(aggregationProperty);
-                var catalogProperty = catalogProperties.FirstOrDefault(x => x.Name == aggregationProperty.Name);
-                // If the property is multilanguage, but not dictionary, let's add synthetic aggregation property for each store culture
-                // To allow future facet filtering.
-                if (catalogProperty != null &&
-                    !catalogProperty.Dictionary &&
-                    catalogProperty.Multilanguage)
-                {
-                    foreach (var lang in store.Languages)
-                    {
-                        var aggregationPropertyLangSpecific = aggregationProperty.CloneTyped();
-                        aggregationPropertyLangSpecific.Name = $"{aggregationPropertyLangSpecific.Name}_{lang.ToLowerInvariant()}";
-                        browseFilterPropertiesList.Add(aggregationPropertyLangSpecific);
-                    }
-                }
-            }
-
-            // Filter names must be unique
-            // Keep the selected properties order.
-            var filters = browseFilterPropertiesList
-                .Where(p => p.IsSelected)
-                .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .Select((g, i) => ConvertToFilter(g.First(), i))
-                .Where(f => f != null)
-                .ToArray();
+            var filters = AbstractTypeFactory<BrowseFilterConverter>.TryCreateInstance()
+                .ToFilters(browseFilterProperties, catalogProperties, store.Languages, defaultAggregationSize);
 
             await browseFilterService.SaveStoreAggregationsAsync(storeId, filters);
 
@@ -146,181 +110,23 @@ namespace VirtoCommerce.CatalogModule.Web.Controllers.Api
 
         private async Task<IList<AggregationProperty>> GetAllPropertiesAsync(string catalogId, IEnumerable<string> currencies)
         {
+            var converter = AbstractTypeFactory<BrowseFilterConverter>.TryCreateInstance();
             var result = (await propertyService.GetAllCatalogPropertiesAsync(catalogId))
-                            .Select(p => new AggregationProperty { Type = _attributeType, Name = p.Name, MeasureId = p.MeasureId })
+                            .Select(p => new AggregationProperty { Type = BrowseFilterConverter.AttributeType, Name = p.Name, MeasureId = p.MeasureId })
                             .ToList();
 
-            result.AddRange(currencies.Select(c => new AggregationProperty { Type = _priceRangeType, Name = $"Price {c}", Currency = c }));
-
-            result.Add(new AggregationProperty { Type = _attributeType, Name = "__outline", Size = 0 });
-            result.Add(new AggregationProperty { Type = _attributeType, Name = "__outline_named", Size = 0 });
-            result.Add(new AggregationProperty { Type = _attributeType, Name = "__path", Size = 0 });
+            result.AddRange(currencies.Select(c => new AggregationProperty { Type = BrowseFilterConverter.PriceRangeType, Name = converter.GetPriceRowName(c), Currency = c }));
+            result.AddRange(converter.GetIndexKeys().Select(x => new AggregationProperty { Type = BrowseFilterConverter.AttributeType, Name = x, Size = 0 }));
 
             return result;
         }
 
         private async Task<IList<AggregationProperty>> GetSelectedPropertiesAsync(string storeId)
         {
-            var result = new List<AggregationProperty>();
-
             var allFilters = await browseFilterService.GetStoreAggregationsAsync(storeId);
-            if (allFilters != null)
-            {
-                foreach (var filter in allFilters)
-                {
-                    var property = filter switch
-                    {
-                        AttributeFilter attributeFilter => new AggregationProperty
-                        {
-                            IsSelected = true,
-                            Type = _attributeType,
-                            Name = attributeFilter.Key,
-                            Values = attributeFilter.Values?.Select(v => v.Id).OrderBy(v => v, StringComparer.OrdinalIgnoreCase).ToArray() ?? [],
-                            Size = attributeFilter.FacetSize,
-                            MeasureId = attributeFilter.MeasureId,
-                            UnitOfMeasureId = attributeFilter.UnitOfMeasureId,
-                            IndexFieldName = attributeFilter.IndexFieldName,
-                            TermValuesSortingType = attributeFilter.TermValuesSortingType,
-                        },
-                        RangeFilter rangeFilter => new AggregationProperty
-                        {
-                            IsSelected = true,
-                            Type = _rangeType,
-                            Name = rangeFilter.Key,
-                            Values = GetRangeBounds(rangeFilter.Values),
-                            MeasureId = rangeFilter.MeasureId,
-                            UnitOfMeasureId = rangeFilter.UnitOfMeasureId,
-                            IndexFieldName = rangeFilter.IndexFieldName,
-                        },
-                        PriceRangeFilter priceRangeFilter => new AggregationProperty
-                        {
-                            IsSelected = true,
-                            Type = _priceRangeType,
-                            Name = $"Price {priceRangeFilter.Currency}",
-                            Values = GetRangeBounds(priceRangeFilter.Values),
-                            Currency = priceRangeFilter.Currency,
-                        },
-                        _ => null
-                    };
+            var converter = AbstractTypeFactory<BrowseFilterConverter>.TryCreateInstance();
 
-                    if (property != null)
-                    {
-                        result.Add(property);
-                    }
-                }
-            }
-
-            return result;
-        }
-
-        private static IList<string> GetRangeBounds(IEnumerable<RangeFilterValue> values)
-        {
-            return SortStringsAsNumbers(values?.SelectMany(v => new[] { v.Lower, v.Upper }))?.ToArray();
-        }
-
-        private static IBrowseFilter ConvertToFilter(AggregationProperty property, int order)
-        {
-            IBrowseFilter result = null;
-
-            switch (property.Type)
-            {
-                case _attributeType:
-                    result = new AttributeFilter
-                    {
-                        Order = order,
-                        Key = property.Name,
-                        MeasureId = property.MeasureId,
-                        UnitOfMeasureId = property.UnitOfMeasureId,
-                        IndexFieldName = property.IndexFieldName,
-                        FacetSize = property.Size,
-                        TermValuesSortingType = property.TermValuesSortingType,
-                        Values = property.Values?.OrderBy(v => v, StringComparer.OrdinalIgnoreCase).Select(v => new AttributeFilterValue { Id = v }).ToArray(),
-                    };
-                    break;
-                case _rangeType:
-                    result = new RangeFilter
-                    {
-                        Order = order,
-                        Key = property.Name,
-                        MeasureId = property.MeasureId,
-                        UnitOfMeasureId = property.UnitOfMeasureId,
-                        IndexFieldName = property.IndexFieldName,
-                        Values = GetRangeFilterValues(property.Values),
-                    };
-                    break;
-                case _priceRangeType:
-                    result = new PriceRangeFilter
-                    {
-                        Order = order,
-                        Currency = property.Currency,
-                        Values = GetRangeFilterValues(property.Values, isPriceRange: true),
-                    };
-                    break;
-            }
-
-            return result;
-        }
-
-        private static RangeFilterValue[] GetRangeFilterValues(IList<string> bounds, bool isPriceRange = false)
-        {
-            if (bounds.IsNullOrEmpty())
-            {
-                return null;
-            }
-
-            var result = new List<RangeFilterValue>();
-
-            var sortedBounds = SortStringsAsNumbers(bounds).ToList();
-            sortedBounds.Add(null);
-
-            string previousBound = null;
-            var isFirstRange = true;
-
-            foreach (var bound in sortedBounds)
-            {
-                // Don't add a range for negative prices if first bound is 0
-                if (!isPriceRange || !isFirstRange || bound != "0")
-                {
-                    var value = new RangeFilterValue
-                    {
-                        Id = GetRangeId(isFirstRange, bound, previousBound),
-                        Lower = previousBound,
-                        Upper = bound,
-                        // Exclude 0 as lower bound for price range if first bound is 0
-                        IncludeLower = !isPriceRange || !isFirstRange || previousBound != "0",
-                        IncludeUpper = false,
-                    };
-
-                    result.Add(value);
-                    isFirstRange = false;
-                }
-
-                previousBound = bound;
-            }
-
-            return result.Any() ? result.ToArray() : null;
-        }
-
-        private static string GetRangeId(bool isFirstRange, string bound, string previousBound)
-        {
-            if (isFirstRange)
-            {
-                return $"under-{bound}";
-            }
-
-            return bound != null
-                ? $"{previousBound}-{bound}"
-                : $"over-{previousBound}";
-        }
-
-        private static IEnumerable<string> SortStringsAsNumbers(IEnumerable<string> strings)
-        {
-            return strings
-                ?.Where(b => !string.IsNullOrEmpty(b))
-                .Select(b => decimal.Parse(b, NumberStyles.Float, CultureInfo.InvariantCulture))
-                .OrderBy(b => b)
-                .Distinct()
-                .Select(b => b.ToString(CultureInfo.InvariantCulture));
+            return allFilters?.Select(converter.ToRow).Where(x => x != null).ToList() ?? [];
         }
     }
 }
