@@ -193,15 +193,19 @@ A file of rows or an image on the user's computer reaches the tools whole throug
 
 ### The role
 
-A catalog manager who works through an AI agent needs these permissions (Security > Roles):
+**Catalog manager** builds and keeps catalogs through an AI agent: sets a catalog up, changes categories and properties, adds and changes products with their prices and stock, links them in virtual catalogs, and puts them on sale or takes them off. The MCP module's **Agent setup** screen (Configuration → AI agents (MCP) in the Admin Shell) creates the role with one action and shows what it opens on your platform.
+
+Catalog declares these permissions of the role (`CatalogManagerRoleDeclaration`):
 
 ```json
-["catalog:access", "catalog:read", "catalog:create", "catalog:update", "catalog:delete", "catalog:categories:create", "catalog:categories:link", "catalog:products:create", "catalog:products:link", "catalog:metadata-property:edit", "catalog:dictionary-property:edit", "store:read", "platform:asset:create", "pricing:access", "pricing:read", "pricing:create", "pricing:update", "inventory:access", "inventory:read", "inventory:update", "inventory:fulfillment:read", "inventory:fulfillment:edit", "mcp:audit:read"]
+["catalog:access", "catalog:read", "catalog:create", "catalog:update", "catalog:delete", "catalog:categories:create", "catalog:categories:link", "catalog:products:create", "catalog:products:link", "catalog:metadata-property:edit", "catalog:dictionary-property:edit", "store:read", "platform:asset:create", "mcp:audit:read"]
 ```
+
+The modules that plug a part into a product's setup add the part's permissions to the role, so it holds those of the installed modules only: Catalog's own `product` part adds `catalog:products:read` and `catalog:products:update`, Pricing's `price` part `pricing:read` and `pricing:update`, and Inventory's `stock` part `inventory:read` and `inventory:update`. Pricing adds `pricing:access` and `pricing:create`, and Inventory `inventory:access`, `inventory:fulfillment:read` and `inventory:fulfillment:edit`, which their parts do not name.
 
 `catalog:read` and `store:read` open the read tools, `catalog:categories:create` opens `setup_catalog`, `catalog:update` the tools that change catalogs and products, `catalog:create` `create_virtual_catalog`, `catalog:delete` `delete_products`, and `platform:asset:create` `upload_product_image`. Each object is then checked as the REST API checks it, on its own catalog: categories and products with their own permissions, each falling back to the catalog permission of the same verb. Adding a product needs `catalog:products:create` itself, and a link in a virtual catalog `catalog:categories:link` or `catalog:products:link`. A property's settings need `catalog:metadata-property:edit`, and its dictionary values `catalog:dictionary-property:edit`. The `pricing` and `inventory` permissions read and save a row's prices and stock, and `pricing:create` adds a price list when none reaches the store. `inventory:fulfillment:read` and `inventory:fulfillment:edit` open Inventory's two tools; linking a center to a store also needs `store:update`. `catalog:access`, `pricing:access`, `inventory:access` and `mcp:audit:read` open the screens the answers link to and the **Agent audit log**.
 
-Limit the catalog permissions to some catalogs (`SelectedCatalogScope`) and `store:read` to some stores (`StoreSelectedScope`) to let the agent work with those only. `catalog:create`, the two property permissions and Pricing's permissions count only when granted globally. A store's filters (`filtering`) need `catalog:BrowseFilters:Read` and `catalog:BrowseFilters:Update`, which the store administrator's role in the Store module has. The approver needs `mcp:approve` and the same permissions, because an approved change runs as the approver.
+Limit the catalog permissions to some catalogs (`SelectedCatalogScope`) and `store:read` to some stores (`StoreSelectedScope`) to let the agent work with those only. `catalog:create`, the two property permissions and Pricing's permissions count only when granted globally. A store's filters (`filtering`) need `catalog:BrowseFilters:Read` and `catalog:BrowseFilters:Update`, which the store administrator's role in the Store module has. A role that Agent setup creates holds its permissions for every catalog and store; limit them in Security > Roles. An approver holds the MCP module's **Agent approver** role together with this one, because an approved change runs as the approver.
 
 ### An example routine: adding products to a store
 
