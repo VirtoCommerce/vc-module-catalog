@@ -105,9 +105,8 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     async clickHandler() {
       if (!(await showConfirmation(t("CATALOG.GROUPS.DELETE_CONFIRM", { count: 1 })))) return;
       await api.propertyGroups.delete([item.value.id!]);
-      form.setBaseline();
       callParent("reload");
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

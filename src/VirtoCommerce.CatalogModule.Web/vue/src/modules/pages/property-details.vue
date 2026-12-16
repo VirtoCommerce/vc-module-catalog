@@ -396,9 +396,8 @@ const toolbar = computed<IBladeToolbar[]>(() => [
       const withValues = await askDelete();
       if (withValues === undefined) return;
       await api.properties.deleteProperty(item.value.id, withValues);
-      form.setBaseline();
       callParent("reload");
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

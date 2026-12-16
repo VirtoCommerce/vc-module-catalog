@@ -137,11 +137,12 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     permissions: "catalog:dictionary-property:edit",
     disabled: !selection.value.length,
     async clickHandler() {
-      if (!(await showConfirmation(t("CATALOG.DICTIONARY.DELETE_CONFIRM", { count: selection.value.length })))) return;
-      await closeChildren();
-      await api.dictionary.deletePropertyDictionaryItems(selection.value.map((x) => x.id!));
-      selection.value = [];
-      await load();
+      await closeChildren(async () => {
+        if (!(await showConfirmation(t("CATALOG.DICTIONARY.DELETE_CONFIRM", { count: selection.value.length })))) return;
+        await api.dictionary.deletePropertyDictionaryItems(selection.value.map((x) => x.id!));
+        selection.value = [];
+        await load();
+      });
     },
   },
 ]);

@@ -75,8 +75,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     disabled: !type.value || !(form.isModified.value || !options.value?.description),
     clickHandler() {
       options.value?.onApply({ ...item.value, isInherited: false });
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

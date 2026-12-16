@@ -1,0 +1,189 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using VirtoCommerce.CatalogModule.Core.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
+using VirtoCommerce.CatalogModule.MCP.Models;
+using VirtoCommerce.CatalogModule.MCP.Services;
+using VirtoCommerce.MCP.Core.Extensions;
+using VirtoCommerce.MCP.Core.Services;
+using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.Platform.Core.Jobs;
+
+namespace VirtoCommerce.CatalogModule.MCP.Jobs;
+
+// Resolves the products as the approver, and as the requester when another user approved the change, so it changes
+// only what both may change. Each batch is planned again on current data; a failed batch does not stop the next.
+public class ProductActionJob(
+    IMcpPendingChangeService pendingChangeService,
+    IMcpUserPrincipalFactory principals,
+    CatalogAccess access,
+    ProductActionPlanner planner,
+    IItemService itemService,
+    ProductIndexingTexts indexingTexts,
+    ILogger<ProductActionJob> logger)
+    : ProductBulkJob(pendingChangeService, principals, access), IBackgroundJobHandler<ProductActionJobPayload>
+{
+    public const int BatchSize = 100;
+
+    public virtual async Task Execute(ProductActionJobPayload payload, IJobExecutionContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(context);
+
+        var skus = await GetSkusAsync(payload);
+        var (user, view, requester, requesterView) = await SignInAsync(payload);
+        var result = CreateResult(payload.Action, skus.Count);
+
+        var rows = await planner.ResolveAsync(user, view, payload.Action, skus, isApprovedRun: true);
+        if (requester != null)
+        {
+            rows = await planner.RefuseForRequesterAsync(requester, requesterView, payload.Action, skus, rows);
+        }
+
+        foreach (var row in rows.Where(x => x.IsRefused))
+        {
+            AddNote(result.Refused, row);
+            result.RefusedCount++;
+        }
+
+        var processed = result.RefusedCount;
+
+        foreach (var batch in Order(payload.Action, rows.Where(x => !x.IsRefused).ToList()).Chunk(BatchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await RunBatchAsync(user, view, payload, batch, result);
+            processed += batch.Length;
+
+            await ReportAsync(context, result, processed, skus.Count, GetProgressMessage(result, processed), cancellationToken);
+        }
+
+        result.Storefront = await indexingTexts.GetIndexingSentenceAsync();
+        await context.SetMcpJobResultAsync(result, cancellationToken);
+    }
+
+    protected virtual async Task RunBatchAsync(ClaimsPrincipal user, CatalogStoreView view, ProductActionJobPayload payload, ProductSetupRow[] batch,
+        ProductActionResult result)
+    {
+        var recorded = new HashSet<int>();
+
+        try
+        {
+            var plan = await planner.PlanAsync(user, view, payload.Action, payload.Mode, batch, isApprovedRun: true);
+
+            foreach (var row in batch.Where(x => x.IsRefused))
+            {
+                AddNote(result.Refused, row);
+                result.RefusedCount++;
+                recorded.Add(row.Number);
+            }
+
+            var planned = batch.Where(x => !x.IsRefused).ToList();
+
+            if (payload.Action == ProductActions.Delete)
+            {
+                await DeleteAsync(plan, planned, result);
+            }
+            else
+            {
+                await SaveAsync(planned, result);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "A batch of the action {Action} in store {StoreId} failed", payload.Action, view.Store.Id);
+
+            foreach (var row in batch.Where(x => !recorded.Contains(x.Number)))
+            {
+                AddNote(result.Failed, row, "Its batch failed; send the same call again to finish the job.");
+                result.FailedCount++;
+            }
+        }
+    }
+
+    // Each variation named too: Pricing, Inventory and the search index take the products the deletion's event names,
+    // while the database deletes a product's variations unnamed.
+    protected virtual async Task DeleteAsync(ProductActionPlan plan, IList<ProductSetupRow> planned, ProductActionResult result)
+    {
+        if (planned.Count == 0)
+        {
+            return;
+        }
+
+        var variationIds = planned.SelectMany(x => plan.Variations.TryGetValue(x.Product.Id, out var ids) ? ids : []).ToList();
+        await itemService.DeleteAsync(planned.Select(x => x.Product.Id).Concat(variationIds).ToList());
+
+        result.DeletedCount += planned.Count;
+        result.VariationsDeletedCount += variationIds.Count;
+    }
+
+    protected virtual async Task SaveAsync(IList<ProductSetupRow> planned, ProductActionResult result)
+    {
+        var changed = planned.Where(x => x.HasChanges).ToList();
+
+        if (changed.Count > 0)
+        {
+            await itemService.SaveChangesAsync(changed.Select(x => x.Product).ToList());
+        }
+
+        result.ChangedCount += changed.Count;
+        result.UnchangedCount += planned.Count - changed.Count;
+    }
+
+    // A deletion takes the variations first: a variation named with its product is gone once its product is deleted.
+    protected virtual IList<ProductSetupRow> Order(string action, IList<ProductSetupRow> rows)
+    {
+        return action == ProductActions.Delete
+            ? rows.OrderBy(x => string.IsNullOrEmpty(x.Product.MainProductId) ? 1 : 0).ToList()
+            : rows;
+    }
+
+    protected virtual async Task<IList<string>> GetSkusAsync(ProductActionJobPayload payload)
+    {
+        return payload.Skus ?? (await GetChangeListAsync(payload.PendingChangeId, "skus", "products the job changes")).Select(x => x.GetString()).ToList();
+    }
+
+    protected virtual ProductActionResult CreateResult(string action, int count)
+    {
+        var result = AbstractTypeFactory<ProductActionResult>.TryCreateInstance();
+        result.ProductCount = count;
+
+        if (action == ProductActions.Delete)
+        {
+            result.DeletedCount = 0;
+            result.VariationsDeletedCount = 0;
+        }
+        else
+        {
+            result.ChangedCount = 0;
+            result.UnchangedCount = 0;
+        }
+
+        return result;
+    }
+
+    protected static string GetProgressMessage(ProductActionResult result, int processed)
+    {
+        var done = result.DeletedCount != null
+            ? string.Create(CultureInfo.InvariantCulture, $"{result.DeletedCount:N0} deleted with {result.VariationsDeletedCount:N0} variations")
+            : string.Create(CultureInfo.InvariantCulture, $"{result.ChangedCount:N0} changed, {result.UnchangedCount:N0} unchanged");
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{processed:N0} of {result.ProductCount:N0} products: {done}, {result.RefusedCount:N0} refused, {result.FailedCount:N0} failed.");
+    }
+
+    protected static void AddNote(IList<ProductRowNote> notes, ProductSetupRow row, string reason = null)
+    {
+        var note = AbstractTypeFactory<ProductRowNote>.TryCreateInstance();
+        note.Row = row.Number;
+        note.Sku = row.Sku;
+        note.Reason = reason ?? string.Join(" ", row.GetErrors());
+        notes.Add(note);
+    }
+}

@@ -5,14 +5,19 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Moq;
+using VirtoCommerce.CatalogModule.Core;
 using VirtoCommerce.CatalogModule.Core.MCP.StoreSetup;
 using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Core.Services;
+using VirtoCommerce.CatalogModule.Data.MCP.ProductSetup;
 using VirtoCommerce.CatalogModule.Data.MCP.StoreSetup;
+using VirtoCommerce.CatalogModule.Data.Search.BrowseFilters;
 using VirtoCommerce.MCP.Core.Models;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.Platform.Core.Settings;
+using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.MCP.StoreSetup;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Model.Search;
@@ -22,7 +27,7 @@ using Xunit;
 namespace VirtoCommerce.CatalogModule.Tests.MCP.StoreSetup;
 
 [Trait("Category", "Unit")]
-public class CatalogStoreSetupPartTests
+public partial class CatalogStoreSetupPartTests
 {
     private const string CatalogId = "eu-catalog";
     private const string MainId = "main";
@@ -36,8 +41,24 @@ public class CatalogStoreSetupPartTests
     private readonly Mock<ICatalogService> _catalogService = new();
     private readonly Mock<IStoreService> _storeService = new();
 
+    // The products the storefront lists, by catalog id: a catalog not named here lists one; and the catalogs counted.
+    private readonly Dictionary<string, long> _listed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _counted = [];
+    private readonly Mock<StorefrontProductIndex> _storefrontIndex = new(Mock.Of<ISearchProvider>());
+
+    // The catalogs' properties by catalog id, and the measures by id.
+    private readonly Dictionary<string, List<Property>> _properties = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Measure> _measures = [];
+
     public CatalogStoreSetupPartTests()
     {
+        _storefrontIndex
+            .Setup(x => x.CountListedAsync(It.IsAny<string>(), It.IsAny<DateTime>()))
+            .ReturnsAsync((string catalogId, DateTime _) =>
+            {
+                _counted.Add(catalogId);
+                return _listed.TryGetValue(catalogId, out var count) ? count : 1;
+            });
         _catalogService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
             .ReturnsAsync((IList<string> ids, string _, bool clone) => ids.Where(_saved.ContainsKey).Select(x => clone ? Copy(_saved[x]) : _saved[x]).ToList());
@@ -57,7 +78,7 @@ public class CatalogStoreSetupPartTests
             .Returns(Task.CompletedTask);
         _storeService
             .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
-            .ReturnsAsync((IList<string> ids, string _, bool clone) => _stores.Where(x => ids.ContainsIgnoreCase(x.Id)).Select(x => clone ? x.CloneTyped() : x).ToList());
+            .ReturnsAsync((IList<string> ids, string _, bool clone) => _stores.Where(x => ids.ContainsIgnoreCase(x.Id)).Select(WithSettings).Select(x => clone ? x.CloneTyped() : x).ToList());
         _storeService
             .Setup(x => x.SaveChangesAsync(It.IsAny<IList<Store>>()))
             .Callback((IList<Store> stores) => stores.ToList().ForEach(x =>
@@ -560,6 +581,36 @@ public class CatalogStoreSetupPartTests
         Assert.Empty(findingsWithSection);
     }
 
+    // A catalog the storefront lists no product of is critical, named in the evidence; a switch is checked on the catalog
+    // the store switches to.
+    [Fact]
+    public async Task CheckAsync_ACatalogTheStorefrontListsNoProductOf_IsCritical()
+    {
+        //Arrange
+        _saved[CatalogId] = new Catalog { Id = CatalogId, Name = "EU catalog", Languages = [new CatalogLanguage { LanguageCode = "de-DE", IsDefault = true }] };
+        _saved[MainId] = new Catalog { Id = MainId, Name = "Main", Languages = [new CatalogLanguage { LanguageCode = "de-DE", IsDefault = true }] };
+        _stores.Add(CreateStore());
+        _listed[CatalogId] = 0;
+        var switching = CreateContext(CreateStore());
+        switching.Plans[CatalogStoreSetupPart.PartName] = await CreatePart().PlanAsync(switching, new CatalogStoreSetupSection { Id = MainId });
+
+        //Act
+        var findings = await CreatePart().CheckAsync(CreateContext(CreateStore()));
+        var afterSwitch = await CreatePart().CheckAsync(switching);
+
+        //Assert
+        var finding = Assert.Single(findings);
+        Assert.Equal(("catalog-nothing-listed", McpFindingSeverities.Critical), (finding.Id, finding.Severity));
+        Assert.Equal("The storefront lists no product of the store's catalog", finding.Title);
+        Assert.Equal("The search index holds no product of the catalog 'EU catalog' that the storefront lists: a product, visible, within its dates.",
+            finding.Evidence);
+        Assert.Equal("Add products to the catalog, or make its products visible: active, under active categories, within their dates. When the " +
+            "catalog has such products, the search index lacks them: rebuild the product index on the Search index screen.", finding.Fix);
+        Assert.Null(finding.Screen);
+        Assert.Empty(afterSwitch);
+        Assert.Equal([CatalogId, MainId], _counted);
+    }
+
     [Fact]
     public async Task CheckAsync_FindsAMissingCatalog_ButNotOneThePlanCreates()
     {
@@ -767,6 +818,22 @@ public class CatalogStoreSetupPartTests
         Assert.Equal((CatalogId, "EU catalog"), (state.Id, state.Name));
     }
 
+    // The store's filters are a part of their own, behind their own permissions: the catalog's state, which catalog:read
+    // shows, holds no filter.
+    [Fact]
+    public async Task GetStateAsync_HoldsNoFilter()
+    {
+        //Arrange
+        _saved[CatalogId] = new Catalog { Id = CatalogId, Name = "EU catalog" };
+        await SaveFiltersAsync(CreateStore(), new AttributeFilter { Key = "Brand", FacetSize = 25 });
+
+        //Act
+        var state = await CreatePart().GetStateAsync(CreateStore());
+
+        //Assert
+        Assert.Equal("""{"id":"eu-catalog","name":"EU catalog"}""", ToJson(state));
+    }
+
     // Every catalog is a choice for catalog.id: the catalogs stores sell from first, the most used first, then by name, in
     // whatever order the search returns them.
     [Fact]
@@ -903,12 +970,52 @@ public class CatalogStoreSetupPartTests
 
     private CatalogStoreSetupPart CreatePart()
     {
-        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings());
+        return new CatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
     }
 
     private BaseSkippingCatalogStoreSetupPart CreateBaseSkippingPart()
     {
-        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings());
+        return new BaseSkippingCatalogStoreSetupPart(_catalogService.Object, CreateCatalogSearchService(), _storeService.Object, CreateStoreSearchService(), new StoreSetupFindings(), _storefrontIndex.Object);
+    }
+
+    private CatalogStoreSetupFiltersPart CreateFiltersPart(IBrowseFilterService browseFilterService = null)
+    {
+        return new CatalogStoreSetupFiltersPart(CreateStoreFilters(browseFilterService));
+    }
+
+    // Catalog's two parts, as Store runs them.
+    private TestStoreSetup CreateStoreSetup()
+    {
+        return new TestStoreSetup(CreatePart(), CreateFiltersPart());
+    }
+
+    // The filters as the module keeps them: the browse filter service in the store's settings, through the store service;
+    // or the browse filter service given.
+    private CatalogStoreSetupFilters CreateStoreFilters(IBrowseFilterService browseFilterService = null)
+    {
+        var propertyService = new Mock<IPropertyService>();
+        propertyService
+            .Setup(x => x.GetAllCatalogPropertiesAsync(It.IsAny<string>()))
+            .ReturnsAsync((string catalogId) => _properties.GetValueOrDefault(catalogId) ?? []);
+        var measureService = new Mock<IMeasureService>();
+        measureService
+            .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync((IList<string> ids, string _, bool _) => ids.Where(_measures.ContainsKey).Select(x => _measures[x]).ToList());
+        var settingsManager = new Mock<ISettingsManager>();
+        settingsManager
+            .Setup(x => x.GetObjectSettingAsync(ModuleConstants.Settings.Search.DefaultAggregationSize.Name, It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync(new ObjectSettingEntry { Value = 25 });
+
+        return new CatalogStoreSetupFilters(propertyService.Object, browseFilterService ?? new BrowseFilterService(_storeService.Object), measureService.Object,
+            settingsManager.Object);
+    }
+
+    // A store as the store service returns it: with the settings registered for stores, the filters' one among them.
+    private static Store WithSettings(Store store)
+    {
+        store.Settings ??= [new ObjectSettingEntry(ModuleConstants.Settings.Search.FilteredBrowsing)];
+
+        return store;
     }
 
     private ICatalogSearchService CreateCatalogSearchService()

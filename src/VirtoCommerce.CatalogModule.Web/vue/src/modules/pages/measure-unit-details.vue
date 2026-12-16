@@ -90,8 +90,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     disabled: !valid.value || !(form.isModified.value || !options.value?.unit),
     clickHandler() {
       options.value?.onApply({ ...item.value });
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

@@ -127,8 +127,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
       const unit = units.value.find((u) => u.id === facet.unitOfMeasureId);
       if (unit) facet.indexFieldName = unit.isDefault ? facet.name : `${facet.name}-${unit.code}`;
       options.value?.onApply(facet);
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

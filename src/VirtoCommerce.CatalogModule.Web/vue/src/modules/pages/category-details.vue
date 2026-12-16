@@ -268,9 +268,8 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     async clickHandler() {
       if (!(await showConfirmation(t("CATALOG.ALERTS.DELETE_CATEGORY", { name: item.value.name })))) return;
       await api.categories.deleteCategory([item.value.id!]);
-      form.setBaseline();
       callParent("reload");
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

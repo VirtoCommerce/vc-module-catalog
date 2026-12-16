@@ -122,8 +122,7 @@ const toolbar = computed<IBladeToolbar[]>(() => [
     disabled: !item.value.semanticUrl || invalidSlug.value || !(form.isModified.value || !options.value?.seo),
     clickHandler() {
       options.value?.onApply({ ...item.value });
-      form.setBaseline();
-      closeSelf();
+      closeSelf({ force: true });
     },
   },
 ]);

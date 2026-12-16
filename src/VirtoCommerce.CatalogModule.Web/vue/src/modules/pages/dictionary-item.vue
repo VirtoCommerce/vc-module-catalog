@@ -104,9 +104,8 @@ const toolbar = computed<IBladeToolbar[]>(() => [
       try {
         item.value.localizedValues = item.value.localizedValues?.filter((v) => v.value);
         await api.dictionary.saveChanges([item.value]);
-        form.setBaseline();
         callParent("reload");
-        closeSelf();
+        closeSelf({ force: true });
       } finally {
         loading.value = false;
       }

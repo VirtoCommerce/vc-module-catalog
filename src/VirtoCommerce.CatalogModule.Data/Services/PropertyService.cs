@@ -192,7 +192,18 @@ namespace VirtoCommerce.CatalogModule.Data.Services
 
         protected virtual async Task LoadDependenciesAsync(Property[] properties)
         {
-            var catalogsByIdDict = (await _catalogSearchService.SearchAsync(new Core.Model.Search.CatalogSearchCriteria { Take = int.MaxValue })).Results
+            var catalogIds = properties
+                .Where(x => x.CatalogId != null)
+                .Select(x => x.CatalogId)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (catalogIds.Length == 0)
+            {
+                return;
+            }
+
+            var catalogsByIdDict = (await _catalogSearchService.SearchAllAsync(new Core.Model.Search.CatalogSearchCriteria { CatalogIds = catalogIds }))
                 .ToDictionary(x => x.Id, StringComparer.OrdinalIgnoreCase)
                 .WithDefaultValue(null);
 
