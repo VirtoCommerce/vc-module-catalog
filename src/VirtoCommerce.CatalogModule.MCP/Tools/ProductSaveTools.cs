@@ -27,6 +27,7 @@ namespace VirtoCommerce.CatalogModule.MCP.Tools;
 // Always a background job after approval, as a call may hold thousands of rows.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
+[McpRequiresBackgroundJobs]
 public class ProductSaveTools(
     CatalogAccess access,
     ProductSavePlanner planner,

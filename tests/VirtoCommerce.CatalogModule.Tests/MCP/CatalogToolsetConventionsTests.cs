@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using VirtoCommerce.CatalogModule.Core.MCP;
 using VirtoCommerce.CatalogModule.MCP;
 using VirtoCommerce.MCP.Testing;
 using Xunit;
@@ -25,6 +26,7 @@ public class CatalogToolsetConventionsTests
                 "same name is replaced, and products change only through save_products, which is approved."));
     }
 
+    // The catalog manager's role as the platform assembles it, here from Catalog's declaration and Catalog's own part.
     [Fact]
     public async Task AUserWithTheRolePermissions_SeesEveryCatalogTool()
     {
@@ -32,7 +34,7 @@ public class CatalogToolsetConventionsTests
         await using var harness = CreateHarness(new CatalogToolsTestData());
 
         // Act
-        var visible = harness.GetVisibleToolNames(McpTestUser.WithPermissions("catalog-manager", RolePermissions));
+        var visible = harness.GetVisibleToolNames(McpTestUser.WithPermissions("catalog-manager", harness.GetRolePermissions(CatalogManagerRole.Id)));
 
         // Assert
         Assert.Equal(

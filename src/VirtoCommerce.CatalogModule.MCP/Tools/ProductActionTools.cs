@@ -26,6 +26,7 @@ namespace VirtoCommerce.CatalogModule.MCP.Tools;
 // Always a background job after approval, as a call may name thousands of products.
 [McpServerToolType]
 [McpScope(McpScopes.Admin)]
+[McpRequiresBackgroundJobs]
 public class ProductActionTools(
     CatalogAccess access,
     ProductActionPlanner planner,

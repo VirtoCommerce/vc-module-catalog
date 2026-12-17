@@ -1,15 +1,21 @@
 using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CatalogModule.MCP.Jobs;
+using VirtoCommerce.CatalogModule.MCP.Roles;
 using VirtoCommerce.CatalogModule.MCP.Services;
+using VirtoCommerce.MCP.Core.Extensions;
 using VirtoCommerce.Platform.Core.Jobs;
 
 namespace VirtoCommerce.CatalogModule.MCP;
 
 public static class CatalogMcpServiceCollectionExtensions
 {
-    // The tools themselves are added by AddMcpCapabilities.
+    // The services of the catalog manager's tools, and the catalog manager's role for the MCP module's Agent setup. The
+    // tools themselves are added by AddMcpCapabilities.
     public static IServiceCollection AddCatalogMcpServices(this IServiceCollection services)
     {
+        services.AddMcpRole(CatalogManagerRoleDeclaration.Create());
+        services.AddMcpRoleSource<ProductSetupRoleSource>();
+
         services.AddTransient<CatalogAccess>();
         services.AddTransient<CatalogBackOfficeLinks>();
         services.AddTransient<CatalogChangeApplier>();
