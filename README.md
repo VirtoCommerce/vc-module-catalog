@@ -193,7 +193,7 @@ A file of rows or an image on the user's computer reaches the tools whole throug
 
 ### The role
 
-**Catalog manager** builds and keeps catalogs through an AI agent: sets a catalog up, changes categories and properties, adds and changes products with their prices and stock, links them in virtual catalogs, and puts them on sale or takes them off. The MCP module's **Agent setup** screen (Configuration → AI agents (MCP) in the Admin Shell) creates the role with one action and shows what it opens on your platform.
+**Catalog manager (AI agents)** builds and keeps catalogs through an AI agent: sets a catalog up, changes categories and properties, adds and changes products with their prices and stock, links them in virtual catalogs, and puts them on sale or takes them off. The MCP module's **Agent setup** screen (Configuration → AI agents (MCP) in the Admin Shell) creates the role with one action and shows what it opens on your platform.
 
 Catalog declares these permissions of the role (`CatalogManagerRoleDeclaration`):
 

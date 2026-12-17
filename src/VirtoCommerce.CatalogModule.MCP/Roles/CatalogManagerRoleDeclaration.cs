@@ -18,7 +18,7 @@ public static class CatalogManagerRoleDeclaration
         {
             Id = CatalogManagerRole.Id,
             ModuleId = ModuleConstants.ModuleId,
-            Name = "Catalog manager",
+            Name = "Catalog manager (AI agents)",
             Description = "Builds and keeps catalogs through an AI agent: sets a catalog up, changes categories and properties, adds and changes products " +
                 "with their prices and stock, links them in virtual catalogs, and puts them on sale or takes them off.",
             Permissions =

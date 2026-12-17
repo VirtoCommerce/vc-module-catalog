@@ -52,6 +52,15 @@ public class CatalogRoleTests
         McpReadme.Find().VerifyPermissions(ReadmeRoleHeading, DeclaredPermissions());
     }
 
+    // Role names are unique on a platform, and a plain job title such as Catalog manager is often an installation's own
+    // role: Agent setup creates the role under a name that says it is for AI agents.
+    [Fact]
+    public void TheRole_IsNamedForAIAgents()
+    {
+        // Act & Assert
+        Assert.Equal("Catalog manager (AI agents)", CatalogManagerRoleDeclaration.Create().Name);
+    }
+
     private static List<string> DeclaredPermissions()
     {
         return CatalogManagerRoleDeclaration.Create().Permissions.Select(x => x.Name).ToList();
