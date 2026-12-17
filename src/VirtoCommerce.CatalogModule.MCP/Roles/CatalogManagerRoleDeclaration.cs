@@ -34,7 +34,7 @@ public static class CatalogManagerRoleDeclaration
                 Permission(CatalogPermissions.ProductsLink, "A product's link in a virtual catalog."),
                 Permission(CatalogPermissions.CatalogMetadataPropertyEdit, "A property's settings."),
                 Permission(CatalogPermissions.CatalogDictionaryPropertyEdit, "A property's dictionary values."),
-                Permission(StorePermissions.Read, "The read tools, with catalog:read: the store whose catalog the agent works in."),
+                Permission(StorePermissions.Read, "The overview and every product tool, reads and changes alike: the store whose catalog the agent works in."),
                 Permission(PlatformConstants.Security.Permissions.AssetCreate, "upload_product_image."),
                 Permission(VirtoCommerce.MCP.Core.ModuleConstants.Security.Permissions.AuditRead, "The Agent audit log: what the agent did, and why it was refused."),
             ],
