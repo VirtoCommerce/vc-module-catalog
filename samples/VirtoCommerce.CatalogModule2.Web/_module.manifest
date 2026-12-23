@@ -3,7 +3,7 @@
     <id>VirtoCommerce.Catalog2</id>
     <version>3.0.0</version>
     <version-tag>demo</version-tag>
-    <platformVersion>3.78.0</platformVersion>
+    <platformVersion>3.1113.0</platformVersion>
     <dependencies>
         <dependency id="VirtoCommerce.Catalog" version="3.0.0" />
     </dependencies>
