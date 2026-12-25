@@ -37,12 +37,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
             var terms = criteria.GetTerms();
             if (terms.Any())
             {
-                // These lists choose which facets are returned, not how terms are read.
-                var allFacetsCriteria = criteria.CloneTyped();
-                allFacetsCriteria.IncludeAggregations = null;
-                allFacetsCriteria.ExcludeAggregations = null;
-
-                var browseFilters = await _browseFilterService.GetBrowseFiltersAsync(allFacetsCriteria);
+                var browseFilters = await _browseFilterService.GetBrowseFiltersAsync(criteria);
 
                 var filtersAndValues = browseFilters
                     ?.Select(f => new { Filter = f, Values = f.GetValues() })
