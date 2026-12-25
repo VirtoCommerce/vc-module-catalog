@@ -169,17 +169,17 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
             };
         }
 
-        private IFilter CreateCustomFilter(string key, IList<string> values)
+        private IFilter CreateCustomFilter(string key, string[] values)
         {
             //Workaround VP-5872: Try to parse range filter from terms first
-            var rangeFilter = values.Count == 1 ? ParseRangeFilter(key, values[0]) : null;
+            var rangeFilter = values.Length == 1 ? ParseRangeFilter(key, values[0]) : null;
 
             return rangeFilter ?? FiltersHelper.CreateTermFilter(key, values);
         }
 
-        private IFilter CreateCustomPriceFilter(string key, IList<string> values)
+        private static IFilter CreateCustomPriceFilter(string key, string[] values)
         {
-            if (values.Count == 0)
+            if (values.Length == 0)
             {
                 return FiltersHelper.CreateTermFilter(key, values);
             }
@@ -192,7 +192,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
             return termFilter.Or(rangeFilter) ?? FiltersHelper.CreateNoMatchFilter();
         }
 
-        private static IFilter CreateRangeFilter(string fieldName, RangeFilterValue[] ranges)
+        private static RangeFilter CreateRangeFilter(string fieldName, RangeFilterValue[] ranges)
         {
             return ranges.Length > 0
                 ? new RangeFilter { FieldName = fieldName, Values = ranges }
