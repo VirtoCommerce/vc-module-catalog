@@ -22,6 +22,10 @@ namespace VirtoCommerce.CatalogModule.Tests
         [InlineData("Color:Pink", "", "Color:Pink")] // Predefined attribute term with unknown value produces a filter with unknown value
         [InlineData("Size:unknown", "", "ID:__no_match")] // Predefined range term with unknown value produces a filter which will not return any document
         [InlineData("Size:[1 TO 10]", "", "Size:[1 TO 10]")] // Explicit range on a predefined range facet produces removable filter
+        [InlineData("Size:[abc TO def]", "", "ID:__no_match")] // Explicit range with unparseable bounds produces a filter which will not return any document
+        [InlineData("Size:[1 TO 10],[20 TO 30]", "", "Size:[1 TO 10],[20 TO 30]")]
+        [InlineData("Size:size1,[20 TO 30]", "", "Size:[TO 10),[20 TO 30]")]
+        [InlineData("Shoe size:[1 TO 10]", "Shoe size:[1 TO 10]", "")] // The whole unknown key is the field name
         public async Task TestSimpleTerms(string terms, string expectedPermanentFilters, string expectedRemovableFilters)
         {
             var criteria = new ProductIndexedSearchCriteria
@@ -52,6 +56,12 @@ namespace VirtoCommerce.CatalogModule.Tests
         [InlineData("price:price1", "USD", "1;2", "", "(price_usd_1:[TO 100) OR (NOT(price_usd_1:(0 TO)) AND price_usd_2:[TO 100)))")]
         [InlineData("price:price1", "USD", "1;2;3", "", "(price_usd_1:[TO 100) OR (NOT(price_usd_1:(0 TO)) AND (price_usd_2:[TO 100) OR (NOT(price_usd_2:(0 TO)) AND price_usd_3:[TO 100)))))")]
         [InlineData("price:unknown", "USD", "1;2;3", "", "ID:__no_match")] // Unknown value produces a filter which will not return any document
+        [InlineData("price:[10 TO typo]", "USD", null, "", "ID:__no_match")] // Explicit range with an unparseable bound produces a filter which will not return any document
+        [InlineData("price:[10 TO 20],[30 TO 40]", "USD", null, "", "(price_usd:[10 TO 20] OR price_usd:[30 TO 40])")]
+        [InlineData("price:", null, null, "price:", "")] // No values produce an unrestricted permanent attribute filter
+        [InlineData("price:5e1", null, null, "price:5e1", "")]
+        [InlineData("price:5-", null, null, "ID:__no_match", "")]
+        [InlineData("price:50,[200 TO 300]", null, null, "(price:50 OR price:[200 TO 300])", "")]
         public async Task TestPriceTerms(string terms, string currency, string pricelists, string expectedPermanentFilters, string expectedRemovableFilters)
         {
             var criteria = new ProductIndexedSearchCriteria

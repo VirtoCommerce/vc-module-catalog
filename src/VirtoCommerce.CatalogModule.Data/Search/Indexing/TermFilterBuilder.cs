@@ -69,14 +69,9 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                     }
                     else // Custom term
                     {
-                        //Workaround VP-5872: Try to parse range filter from terms first
-                        IFilter filter = ParseRangeFilter(term.Key, term.Values);
-                        if (filter == null)
-                        {
-                            filter = term.Key.EqualsIgnoreCase("price")
-                                ? CreatePriceTermFilter(term.Key, term.Values)
-                                : FiltersHelper.CreateTermFilter(term.Key, term.Values);
-                        }
+                        var filter = term.Key.EqualsIgnoreCase("price")
+                            ? CreateCustomPriceFilter(term.Key, term.Values)
+                            : CreateCustomFilter(term.Key, term.Values);
                         result.PermanentFilters.Add(filter);
                     }
                 }
@@ -135,29 +130,13 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 
             if (string.IsNullOrEmpty(criteria.Currency) || priceRangeFilter.Currency.EqualsIgnoreCase(criteria.Currency))
             {
-                var knownValues = priceRangeFilter.Values
-                    ?.Where(v => valueIds.Contains(v.Id, StringComparer.OrdinalIgnoreCase))
-                    .ToArray();
+                var knownValues = GetKnownValues(priceRangeFilter.Values, valueIds);
 
-                if (knownValues != null && knownValues.Any())
-                {
-                    var filters = knownValues
-                        .Select(v => FiltersHelper.CreatePriceRangeFilter(priceRangeFilter.Currency, criteria.Pricelists, v.Lower, v.Upper, v.IncludeLower, v.IncludeUpper))
-                        .Where(f => f != null)
-                        .ToList();
-
-                    result = filters.Or();
-                }
-                else
-                {
-                    var parsedFilter = ParseRangeFilter(priceRangeFilter.Key, valueIds);
-                    var filters = parsedFilter?.Values
-                        .Select(v => FiltersHelper.CreatePriceRangeFilter(priceRangeFilter.Currency, criteria.Pricelists, v.Lower, v.Upper, v.IncludeLower, v.IncludeUpper))
-                        .Where(f => f != null)
-                        .ToList();
-
-                    result = filters != null ? filters.Or() : FiltersHelper.CreateNoMatchFilter();
-                }
+                result = knownValues
+                    .Select(v => FiltersHelper.CreateRangeFilterValue(v.Lower, v.Upper, v.IncludeLower, v.IncludeUpper))
+                    .Concat(GetExplicitRanges(priceRangeFilter.Key, GetUnknownValueIds(knownValues, valueIds), AreNumbers))
+                    .Select(v => FiltersHelper.CreatePriceRangeFilter(priceRangeFilter.Currency, criteria.Pricelists, v.Lower, v.Upper, v.IncludeLower, v.IncludeUpper))
+                    .Or() ?? FiltersHelper.CreateNoMatchFilter();
             }
 
             return result;
@@ -165,52 +144,14 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 
         protected virtual IFilter ConvertRangeFilter(BrowseFilters.RangeFilter rangeFilter, IList<string> valueIds)
         {
-            IFilter result;
+            var knownValues = GetKnownValues(rangeFilter.Values, valueIds);
 
-            var knownValues = rangeFilter.Values
-                ?.Where(v => valueIds.Contains(v.Id, StringComparer.OrdinalIgnoreCase))
+            var ranges = knownValues
+                .Select(ConvertRangeFilterValue)
+                .Concat(GetExplicitRanges(rangeFilter.Key, GetUnknownValueIds(knownValues, valueIds), x => AreNumbers(x) || AreDates(x)))
                 .ToArray();
 
-            if (knownValues != null && knownValues.Any())
-            {
-                result = new RangeFilter
-                {
-                    FieldName = rangeFilter.Key,
-                    Values = knownValues.Select(ConvertRangeFilterValue).ToArray(),
-                };
-            }
-            else
-            {
-                var parsedFilter = ParseRangeFilter(rangeFilter.Key, valueIds);
-
-                result = parsedFilter != null
-                    ? new RangeFilter { FieldName = rangeFilter.Key, Values = parsedFilter.Values }
-                    : FiltersHelper.CreateNoMatchFilter();
-            }
-
-            return result;
-        }
-
-        private RangeFilter ParseRangeFilter(string key, IList<string> values)
-        {
-            if (values.Count != 1 || _searchPhraseParser == null)
-            {
-                return null;
-            }
-
-            return _searchPhraseParser.Parse($"{key}:{values[0]}").Filters.OfType<RangeFilter>().FirstOrDefault();
-        }
-
-        // A price field is numeric, and search servers refuse a non-numeric term on it.
-        private static IFilter CreatePriceTermFilter(string key, IList<string> values)
-        {
-            var numericValues = values
-                .Where(x => decimal.TryParse(x, NumberStyles.Number & ~NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out _))
-                .ToList();
-
-            return numericValues.Count > 0
-                ? FiltersHelper.CreateTermFilter(key, numericValues)
-                : FiltersHelper.CreateNoMatchFilter();
+            return CreateRangeFilter(rangeFilter.Key, ranges) ?? FiltersHelper.CreateNoMatchFilter();
         }
 
         protected virtual RangeFilterValue ConvertRangeFilterValue(BrowseFilters.RangeFilterValue rangeFilterValue)
@@ -222,6 +163,90 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                 IncludeLower = rangeFilterValue.IncludeLower,
                 IncludeUpper = rangeFilterValue.IncludeUpper,
             };
+        }
+
+        private IFilter CreateCustomFilter(string key, IList<string> values)
+        {
+            //Workaround VP-5872: Try to parse range filter from terms first
+            var rangeFilter = values.Count == 1 ? ParseRangeFilter(key, values[0]) : null;
+
+            return rangeFilter ?? FiltersHelper.CreateTermFilter(key, values);
+        }
+
+        private IFilter CreateCustomPriceFilter(string key, IList<string> values)
+        {
+            if (values.Count == 0)
+            {
+                return FiltersHelper.CreateTermFilter(key, values);
+            }
+
+            // A price field is numeric, and search servers refuse a non-numeric term on it.
+            var numbers = values.Where(IsNumber).ToArray();
+            var termFilter = numbers.Length > 0 ? FiltersHelper.CreateTermFilter(key, numbers) : null;
+            var rangeFilter = CreateRangeFilter(key, GetExplicitRanges(key, values, AreNumbers).ToArray());
+
+            return termFilter.Or(rangeFilter) ?? FiltersHelper.CreateNoMatchFilter();
+        }
+
+        private static IFilter CreateRangeFilter(string fieldName, RangeFilterValue[] ranges)
+        {
+            return ranges.Length > 0
+                ? new RangeFilter { FieldName = fieldName, Values = ranges }
+                : null;
+        }
+
+        private static BrowseFilters.RangeFilterValue[] GetKnownValues(BrowseFilters.RangeFilterValue[] values, IList<string> valueIds)
+        {
+            return values?.Where(v => valueIds.ContainsIgnoreCase(v.Id)).ToArray() ?? [];
+        }
+
+        private static IEnumerable<string> GetUnknownValueIds(BrowseFilters.RangeFilterValue[] knownValues, IList<string> valueIds)
+        {
+            return valueIds.Except(knownValues.Select(v => v.Id), StringComparer.OrdinalIgnoreCase);
+        }
+
+        // Search providers read an unparseable bound as an open one, so such a range would match every product that has the field.
+        private IEnumerable<RangeFilterValue> GetExplicitRanges(string key, IEnumerable<string> values, Func<string[], bool> areValidBounds)
+        {
+            return values
+                .SelectMany(x => ParseRangeFilter(key, x)?.Values ?? [])
+                .Where(range =>
+                {
+                    var bounds = new[] { range.Lower, range.Upper }.Where(x => !string.IsNullOrEmpty(x)).ToArray();
+
+                    return bounds.Length > 0 && areValidBounds(bounds);
+                });
+        }
+
+        private RangeFilter ParseRangeFilter(string key, string value)
+        {
+            return _searchPhraseParser?.Parse($"{QuoteKey(key)}:{value}").Filters.OfType<RangeFilter>().FirstOrDefault();
+        }
+
+        // The parser takes only the last word of an unquoted key as the field name.
+        private static string QuoteKey(string key)
+        {
+            var name = key.Trim();
+
+            return name.Any(char.IsWhiteSpace) && !name.StartsWith('"')
+                ? $"\"{name.Replace("\\", "\\\\").Replace("\"", "\\\"")}\""
+                : key;
+        }
+
+        private static bool AreNumbers(string[] bounds)
+        {
+            return bounds.All(IsNumber);
+        }
+
+        private static bool AreDates(string[] bounds)
+        {
+            // The current culture is what the search providers parse a date bound with.
+            return bounds.All(x => DateTime.TryParse(x, CultureInfo.CurrentCulture, out _));
+        }
+
+        private static bool IsNumber(string value)
+        {
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number);
         }
     }
 }
