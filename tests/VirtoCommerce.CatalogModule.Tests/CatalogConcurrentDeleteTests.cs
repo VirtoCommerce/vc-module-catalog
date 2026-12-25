@@ -46,16 +46,13 @@ public class CatalogConcurrentDeleteTests
         strategy.Should().BeOfType<SqlServerRetryingExecutionStrategy>();
     }
 
-    public static TheoryData<ICatalogRawDatabaseCommand> OtherProviders =>
-    [
-        new MySqlCatalogRawDatabaseCommand(),
-        new PostgreSqlCatalogRawDatabaseCommand(),
-    ];
-
     [Theory]
-    [MemberData(nameof(OtherProviders))]
-    public async Task OtherProviders_KeepConfiguredStrategyAndDoNotLock(ICatalogRawDatabaseCommand command)
+    [InlineData(typeof(MySqlCatalogRawDatabaseCommand))]
+    [InlineData(typeof(PostgreSqlCatalogRawDatabaseCommand))]
+    public async Task OtherProviders_KeepConfiguredStrategyAndDoNotLock(Type commandType)
     {
+        var command = (ICatalogRawDatabaseCommand)Activator.CreateInstance(commandType)!;
+
         // The context has no database to connect to, so any command that the provider sends fails the test
         await using var dbContext = CreateSqlServerContext(UnusedConnectionString);
 
@@ -116,9 +113,12 @@ public class CatalogConcurrentDeleteTests
     /// <c>dotnet user-secrets set "CatalogTests:SqlServer" "CONNECTION_STRING"</c> or the <c>CatalogTests__SqlServer</c> environment variable.
     /// The test creates a temporary database and deletes it.
     /// </summary>
-    [Fact]
+    [Theory]
+    [InlineData("catalogs")]
+    [InlineData("categories")]
+    [InlineData("products")]
     [Trait("Category", "IntegrationTest")]
-    public async Task RemoveCatalogsAsync_UnrelatedCatalogsInParallel_DoesNotFail()
+    public async Task Remove_UnrelatedCatalogsInParallel_DoesNotFail(string target)
     {
         const int workersCount = 8;
         const int catalogsPerWorker = 6;
@@ -146,19 +146,28 @@ public class CatalogConcurrentDeleteTests
             {
                 for (var i = 0; i < catalogsPerWorker; i++)
                 {
-                    var catalogId = await CreateCatalogAsync(connectionString);
+                    var (catalogId, categoryId, itemIds) = await CreateCatalogAsync(connectionString);
 
                     await using var dbContext = CreateSqlServerContext(connectionString);
                     using var repository = new CatalogRepositoryImpl(dbContext, new SqlServerCatalogRawDatabaseCommand());
-                    await repository.RemoveCatalogsAsync([catalogId]);
+
+                    await (target switch
+                    {
+                        "catalogs" => repository.RemoveCatalogsAsync([catalogId]),
+                        "categories" => repository.RemoveCategoriesAsync([categoryId]),
+                        _ => repository.RemoveItemsAsync(itemIds),
+                    });
                 }
             }));
 
             // Assert
+            const int createdCount = workersCount * catalogsPerWorker;
             var catalogsCount = await setupContext.Set<CatalogEntity>().CountAsync(TestContext.Current.CancellationToken);
+            var categoriesCount = await setupContext.Set<CategoryEntity>().CountAsync(TestContext.Current.CancellationToken);
             var itemsCount = await setupContext.Set<ItemEntity>().CountAsync(TestContext.Current.CancellationToken);
-            catalogsCount.Should().Be(0);
-            itemsCount.Should().Be(0);
+            catalogsCount.Should().Be(target == "catalogs" ? 0 : createdCount);
+            categoriesCount.Should().Be(target == "products" ? createdCount : 0);
+            itemsCount.Should().Be(target == "categories" ? createdCount : 0); // the product in the catalog root stays
         }
         finally
         {
@@ -175,7 +184,7 @@ public class CatalogConcurrentDeleteTests
         return new CatalogDbContext(options);
     }
 
-    private static async Task<string> CreateCatalogAsync(string connectionString)
+    private static async Task<(string CatalogId, string CategoryId, string[] ItemIds)> CreateCatalogAsync(string connectionString)
     {
         await using var dbContext = CreateSqlServerContext(connectionString);
 
@@ -188,9 +197,10 @@ public class CatalogConcurrentDeleteTests
         category.CategoryPropertyValues.Add(new PropertyValueEntity { Id = NewId(), Name = "Kind", ShortTextValue = "Value" });
         dbContext.Add(category);
 
-        foreach (var categoryId in new[] { null, category.Id })
+        string[] itemIds = [NewId(), NewId()];
+        foreach (var (itemId, categoryId) in itemIds.Zip([null, category.Id]))
         {
-            var item = new ItemEntity { Id = NewId(), Code = NewId(), Name = "Item", CatalogId = catalog.Id, CategoryId = categoryId };
+            var item = new ItemEntity { Id = itemId, Code = NewId(), Name = "Item", CatalogId = catalog.Id, CategoryId = categoryId };
             item.ItemPropertyValues.Add(new PropertyValueEntity { Id = NewId(), Name = "Brand", ShortTextValue = "Value" });
             item.Images.Add(new ImageEntity { Id = NewId(), Url = "/image.png", Name = "Image" });
             dbContext.Add(item);
@@ -198,7 +208,7 @@ public class CatalogConcurrentDeleteTests
 
         await dbContext.SaveChangesAsync();
 
-        return catalog.Id;
+        return (catalog.Id, category.Id, itemIds);
     }
 
     private static string NewId()
@@ -209,7 +219,7 @@ public class CatalogConcurrentDeleteTests
     /// <summary>
     /// SqlException has no public constructor.
     /// </summary>
-    private static SqlException CreateSqlException(int number)
+    internal static SqlException CreateSqlException(int number)
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
 

@@ -733,6 +733,12 @@ namespace VirtoCommerce.CatalogModule.Data.Repositories
         /// Executes the specified operation in a transaction with extended timeout (15 minutes).
         /// Uses ExecutionStrategy for compatibility with retry logic.
         /// </summary>
+        /// <remarks>
+        /// The operation can run more than once: on SQL Server, a deadlock victim is repeated. The same is true for the methods
+        /// that the operation calls, including overrides of <see cref="RemoveItemsInternalAsync"/> and <see cref="RemoveCategoriesInternalAsync"/>.
+        /// The transaction is rolled back before each repeat, but the change tracker is not cleared. An entity saved by the failed attempt
+        /// is tracked as unchanged, so the next attempt does not save it again. Load such entities in a new context, or use ExecuteUpdate or raw SQL.
+        /// </remarks>
         protected virtual async Task ExecuteInTransactionWithTimeoutAsync(Func<Task> operation, int? timeoutInSeconds = null)
         {
             var strategy = _rawDatabaseCommand.CreateDeleteExecutionStrategy(DbContext);

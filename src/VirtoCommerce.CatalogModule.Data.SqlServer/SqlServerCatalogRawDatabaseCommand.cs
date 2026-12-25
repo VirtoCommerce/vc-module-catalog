@@ -222,7 +222,8 @@ namespace VirtoCommerce.CatalogModule.Data.SqlServer
         /// </summary>
         public virtual Task PrepareDeleteTransactionAsync(CatalogDbContext dbContext, int attempt)
         {
-            // The connection pool resets the priority when the connection is reused
+            // The priority belongs to the session, not to the transaction. The connection pool resets it when the connection is reused,
+            // but if the caller opened the connection, the priority stays until the caller closes it.
             return attempt < _lowPriorityDeleteAttempts
                 ? dbContext.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY LOW")
                 : dbContext.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY NORMAL");
