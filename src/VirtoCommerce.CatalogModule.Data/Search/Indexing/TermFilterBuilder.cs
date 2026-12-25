@@ -56,8 +56,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                             }
                             else
                             {
-                                // Unknown term values should produce empty result
-                                result.PermanentFilters.Add(new IdsFilter { Values = new[] { string.Empty } });
+                                result.PermanentFilters.Add(FiltersHelper.CreateNoMatchFilter());
                             }
                         }
                     }
@@ -151,8 +150,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                 }
                 else
                 {
-                    // Unknown term values should produce empty result
-                    result = new IdsFilter { Values = new[] { string.Empty } };
+                    result = FiltersHelper.CreateNoMatchFilter();
                 }
             }
 
@@ -177,8 +175,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
             }
             else
             {
-                // Unknown term values should produce empty result
-                result = new IdsFilter { Values = new[] { string.Empty } };
+                result = FiltersHelper.CreateNoMatchFilter();
             }
 
             return result;

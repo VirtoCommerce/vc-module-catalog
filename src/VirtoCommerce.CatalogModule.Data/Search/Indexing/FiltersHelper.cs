@@ -12,6 +12,14 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 {
     public static class FiltersHelper
     {
+        // Must stay non-empty: search servers reject an empty id, and providers read an empty list as no filter.
+        private const string NoMatchDocumentId = "__no_match";
+
+        public static IFilter CreateNoMatchFilter()
+        {
+            return new IdsFilter { Values = new[] { NoMatchDocumentId } };
+        }
+
         public static IFilter CreateOutlineFilter(CatalogIndexedSearchCriteria criteria)
         {
             IFilter result = null;
