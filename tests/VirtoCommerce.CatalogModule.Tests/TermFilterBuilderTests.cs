@@ -23,7 +23,7 @@ namespace VirtoCommerce.CatalogModule.Tests
         [InlineData("Size:unknown", "", "ID:__no_match")] // Predefined range term with unknown value produces a filter which will not return any document
         [InlineData("Size:[1 TO 10]", "", "Size:[1 TO 10]")] // Explicit range on a predefined range facet produces removable filter
         [InlineData("Size:[abc TO def]", "", "ID:__no_match")] // Explicit range with unparseable bounds produces a filter which will not return any document
-        [InlineData("Size:[10-20]", "", "ID:__no_match")] // Not a range, although it can be read as a date
+        [InlineData("Size:[10-20]", "", "ID:__no_match")] // An interval id in brackets is not a range
         [InlineData("Size:[TO]", "", "ID:__no_match")]
         [InlineData("Size:[1 TO 10] Color:Red", "", "ID:__no_match")] // The whole value must be a range
         [InlineData("Size:[1 TO 10],[20 TO 30]", "", "Size:[1 TO 10],[20 TO 30]")]
@@ -59,7 +59,7 @@ namespace VirtoCommerce.CatalogModule.Tests
         [InlineData("price:price1", "USD", "1;2", "", "(price_usd_1:[TO 100) OR (NOT(price_usd_1:(0 TO)) AND price_usd_2:[TO 100)))")]
         [InlineData("price:price1", "USD", "1;2;3", "", "(price_usd_1:[TO 100) OR (NOT(price_usd_1:(0 TO)) AND (price_usd_2:[TO 100) OR (NOT(price_usd_2:(0 TO)) AND price_usd_3:[TO 100)))))")]
         [InlineData("price:unknown", "USD", "1;2;3", "", "ID:__no_match")] // Unknown value produces a filter which will not return any document
-        [InlineData("price:[10 TO typo]", "USD", null, "", "ID:__no_match")] // Explicit range with an unparseable bound produces a filter which will not return any document
+        [InlineData("price:[abc TO 10]", "USD", null, "", "ID:__no_match")] // Explicit range with an unparseable bound produces a filter which will not return any document
         [InlineData("price:[10 TO ?]", "USD", null, "", "ID:__no_match")]
         [InlineData("price:[10 TO 20],[30 TO 40]", "USD", null, "", "(price_usd:[10 TO 20] OR price_usd:[30 TO 40])")]
         [InlineData("price:[10 TO 20], [30 TO 40]", "USD", null, "", "(price_usd:[10 TO 20] OR price_usd:[30 TO 40])")]
@@ -69,6 +69,10 @@ namespace VirtoCommerce.CatalogModule.Tests
         [InlineData("price:50,[200 TO 300]", null, null, "(price:50 OR price:[200 TO 300])", "")]
         [InlineData("price:[abc TO def]", null, null, "ID:__no_match", "")]
         [InlineData("price:[TO]", null, null, "price:", "")] // Unbounded range means "has a price"
+        [InlineData("price:[10 TO *]", null, null, "price:[10 TO]", "")]
+        [InlineData("price:(\"10\" to 100)", null, null, "price:(10 TO 100)", "")]
+        [InlineData("price:10%x2C50", null, null, "ID:__no_match", "")] // A value with an escaped comma stays whole
+        [InlineData("price:[1 TO 5]%x2C[7 TO 9]", null, null, "price:[1 TO 5],[7 TO 9]", "")]
         public async Task TestPriceTerms(string terms, string currency, string pricelists, string expectedPermanentFilters, string expectedRemovableFilters)
         {
             var criteria = new ProductIndexedSearchCriteria
@@ -137,6 +141,24 @@ namespace VirtoCommerce.CatalogModule.Tests
             var filters = await termFilterBuilder.GetTermFiltersAsync(new ProductIndexedSearchCriteria { Terms = ["tags:Red"] });
 
             Assert.Equal("Exact:Red", string.Join(";", filters.PermanentFilters.Select(f => f.ToString())));
+        }
+
+        [Fact]
+        public async Task TestFacetWithIndexFieldName_FiltersByIndexField()
+        {
+            var browseFilterService = new Mock<IBrowseFilterService>();
+            browseFilterService
+                .Setup(x => x.GetBrowseFiltersAsync(It.IsAny<ProductIndexedSearchCriteria>()))
+                .ReturnsAsync(
+                [
+                    new RangeFilter { Key = "Weight", IndexFieldName = "Weight-lb", Values = [new RangeFilterValue { Id = "under-10", Upper = "10" }] },
+                    new AttributeFilter { Key = "Length", IndexFieldName = "Length-ft" },
+                ]);
+            var termFilterBuilder = new TermFilterBuilder(browseFilterService.Object, GetSearchPhraseParser());
+
+            var filters = await termFilterBuilder.GetTermFiltersAsync(new ProductIndexedSearchCriteria { Terms = ["Weight:under-10", "Length:5"] });
+
+            Assert.Equal("Weight=Weight-lb:[TO 10);Length=Length-ft:5", string.Join(";", filters.RemovableFilters.Select(kvp => $"{kvp.Key}={kvp.Value}")));
         }
     }
 }

@@ -121,7 +121,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 
             var result = new TermFilter
             {
-                FieldName = attributeFilter.Key,
+                FieldName = attributeFilter.GetIndexFieldName(),
                 Values = knownValues != null && knownValues.Any() ? knownValues : valueIds,
             };
 
@@ -134,12 +134,11 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 
             if (string.IsNullOrEmpty(criteria.Currency) || priceRangeFilter.Currency.EqualsIgnoreCase(criteria.Currency))
             {
-                var ids = SplitUnknownValueIds(priceRangeFilter.Values, valueIds);
-                var knownValues = GetKnownValues(priceRangeFilter.Values, ids);
+                var knownValues = GetKnownValues(priceRangeFilter.Values, valueIds);
 
                 result = knownValues
                     .Select(v => FiltersHelper.CreateRangeFilterValue(v.Lower, v.Upper, v.IncludeLower, v.IncludeUpper))
-                    .Concat(GetBoundedRanges(knownValues, ids))
+                    .Concat(GetBoundedRanges(knownValues, valueIds))
                     .Select(v => FiltersHelper.CreatePriceRangeFilter(priceRangeFilter.Currency, criteria.Pricelists, v.Lower, v.Upper, v.IncludeLower, v.IncludeUpper))
                     .Or() ?? FiltersHelper.CreateNoMatchFilter();
             }
@@ -149,15 +148,14 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 
         protected virtual IFilter ConvertRangeFilter(BrowseFilters.RangeFilter rangeFilter, IList<string> valueIds)
         {
-            var ids = SplitUnknownValueIds(rangeFilter.Values, valueIds);
-            var knownValues = GetKnownValues(rangeFilter.Values, ids);
+            var knownValues = GetKnownValues(rangeFilter.Values, valueIds);
 
             var ranges = knownValues
                 .Select(ConvertRangeFilterValue)
-                .Concat(GetBoundedRanges(knownValues, ids))
+                .Concat(GetBoundedRanges(knownValues, valueIds))
                 .ToArray();
 
-            return CreateRangeFilter(rangeFilter.Key, ranges) ?? FiltersHelper.CreateNoMatchFilter();
+            return CreateRangeFilter(rangeFilter.GetIndexFieldName(), ranges) ?? FiltersHelper.CreateNoMatchFilter();
         }
 
         protected virtual RangeFilterValue ConvertRangeFilterValue(BrowseFilters.RangeFilterValue rangeFilterValue)
@@ -186,12 +184,10 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                 return FiltersHelper.CreateTermFilter(key, values);
             }
 
-            var pieces = values.SelectMany(x => x.Split(',')).ToArray();
-
             // A price field is numeric, and search servers refuse a non-numeric term on it.
-            var numbers = pieces.Where(IsNumber).ToArray();
+            var numbers = values.Where(IsNumber).ToArray();
             var termFilter = numbers.Length > 0 ? FiltersHelper.CreateTermFilter(key, numbers) : null;
-            var rangeFilter = CreateRangeFilter(key, GetExplicitRanges(pieces).ToArray());
+            var rangeFilter = CreateRangeFilter(key, GetExplicitRanges(values).ToArray());
 
             return termFilter.Or(rangeFilter) ?? FiltersHelper.CreateNoMatchFilter();
         }
@@ -201,14 +197,6 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
             return ranges.Length > 0
                 ? new RangeFilter { FieldName = fieldName, Values = ranges }
                 : null;
-        }
-
-        // An escaped comma may separate ranges, but may also be a part of a configured id.
-        private static string[] SplitUnknownValueIds(BrowseFilters.RangeFilterValue[] values, IList<string> valueIds)
-        {
-            return valueIds
-                .SelectMany(id => values?.Any(v => v.Id.EqualsIgnoreCase(id)) == true ? [id] : id.Split(','))
-                .ToArray();
         }
 
         private static BrowseFilters.RangeFilterValue[] GetKnownValues(BrowseFilters.RangeFilterValue[] values, IList<string> valueIds)
@@ -226,8 +214,9 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
         private static IEnumerable<RangeFilterValue> GetExplicitRanges(IEnumerable<string> values)
         {
             return values
-                .Select(ParseExplicitRange)
-                .Where(x => x != null);
+                .Select(value => value.Split(',').Select(ParseExplicitRange).ToArray())
+                .Where(ranges => ranges.All(x => x != null))
+                .SelectMany(ranges => ranges);
         }
 
         private static RangeFilterValue ParseExplicitRange(string value)
@@ -253,7 +242,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
 
         private static string GetBound(Group group)
         {
-            return group.Success ? group.Value.Trim('"') : null;
+            return group.Success && group.Value != "*" ? group.Value.Trim('"') : null;
         }
 
         private RangeFilter ParseRangeFilter(string key, string value)
