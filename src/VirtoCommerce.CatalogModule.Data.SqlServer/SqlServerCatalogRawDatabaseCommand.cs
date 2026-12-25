@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Data.Extensions;
 using VirtoCommerce.CatalogModule.Data.Model;
@@ -13,6 +14,7 @@ namespace VirtoCommerce.CatalogModule.Data.SqlServer
     public class SqlServerCatalogRawDatabaseCommand : ICatalogRawDatabaseCommand
     {
         private const int _batchSize = 500;
+        private const int _lowPriorityDeleteAttempts = 3;
 
         public async Task<IList<string>> GetAllChildrenCategoriesIdsAsync(CatalogDbContext dbContext, IList<string> categoryIds)
         {
@@ -202,6 +204,52 @@ namespace VirtoCommerce.CatalogModule.Data.SqlServer
             {
                 await ExecuteSqlQueryAsync(dbContext, commandTemplate, idsPage);
             }
+        }
+
+        public virtual IExecutionStrategy CreateDeleteExecutionStrategy(CatalogDbContext dbContext)
+        {
+            var strategy = dbContext.Database.CreateExecutionStrategy();
+
+            // Keep the strategy that is configured to retry, it handles deadlocks too
+            return strategy.RetriesOnFailure
+                ? strategy
+                : new SqlServerDeadlockRetryingExecutionStrategy(dbContext);
+        }
+
+        /// <summary>
+        /// Makes the delete transaction the deadlock victim instead of a concurrent insert or update, because only the delete is retried.
+        /// After several attempts, the priority is normal again, so that a long delete is not rolled back forever.
+        /// </summary>
+        public virtual Task PrepareDeleteTransactionAsync(CatalogDbContext dbContext, int attempt)
+        {
+            // The priority belongs to the session, not to the transaction. The connection pool resets it when the connection is reused,
+            // but if the caller opened the connection, the priority stays until the caller closes it.
+            return attempt < _lowPriorityDeleteAttempts
+                ? dbContext.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY LOW")
+                : dbContext.Database.ExecuteSqlRawAsync("SET DEADLOCK_PRIORITY NORMAL");
+        }
+
+        /// <summary>
+        /// Queues the transactions that remove catalogs. Without the queue they deadlock on the key-range locks of cascading foreign keys
+        /// (see <see cref="SqlServerDeadlockRetryingExecutionStrategy"/>), and a concurrent insert can be chosen as the victim.
+        /// Removing products and categories does not wait in the queue.
+        /// </summary>
+        public virtual Task AcquireRemoveCatalogsLockAsync(CatalogDbContext dbContext)
+        {
+            // The lock is released when the transaction ends. The command timeout limits the waiting time.
+            const string commandText =
+                """
+                DECLARE @result int;
+                EXEC @result = sp_getapplock
+                    @Resource = 'VirtoCommerce.Catalog.RemoveCatalogs',
+                    @LockMode = 'Exclusive',
+                    @LockOwner = 'Transaction',
+                    @LockTimeout = -1;
+                IF @result < 0
+                    THROW 51000, 'Cannot acquire the lock to remove catalogs.', 1;
+                """;
+
+            return dbContext.Database.ExecuteSqlRawAsync(commandText);
         }
 
         public virtual async Task<GenericSearchResult<AssociationEntity>> SearchAssociations(CatalogDbContext dbContext, ProductAssociationSearchCriteria criteria)
