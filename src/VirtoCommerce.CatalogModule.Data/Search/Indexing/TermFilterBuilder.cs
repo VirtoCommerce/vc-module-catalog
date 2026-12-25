@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
@@ -48,7 +49,8 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                         foreach (var termValue in term.Values)
                         {
                             // Try to find filter by value
-                            var filterAndValues = filtersAndValues?.FirstOrDefault(x => x.Values?.Any(v => v.Id.Equals(termValue)) == true);
+                            var filterAndValues = filtersAndValues?.FirstOrDefault(x => x.Values?.Any(v => v.Id.Equals(termValue)) == true)
+                                ?? filtersAndValues?.FirstOrDefault(x => x.Values?.Any(v => v.Id.EqualsIgnoreCase(termValue)) == true);
                             if (filterAndValues != null)
                             {
                                 var filter = ConvertBrowseFilter(filterAndValues.Filter, term.Values, criteria);
@@ -67,15 +69,13 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                     }
                     else // Custom term
                     {
-                        IFilter filter = null;
                         //Workaround VP-5872: Try to parse range filter from terms first
-                        if (term.Values.Count() == 1 && _searchPhraseParser != null)
-                        {
-                            filter = _searchPhraseParser.Parse($"{term.Key}:{term.Values.First()}").Filters.OfType<RangeFilter>().FirstOrDefault();
-                        }
+                        IFilter filter = ParseRangeFilter(term.Key, term.Values);
                         if (filter == null)
                         {
-                            filter = FiltersHelper.CreateTermFilter(term.Key, term.Values);
+                            filter = term.Key.EqualsIgnoreCase("price")
+                                ? CreatePriceTermFilter(term.Key, term.Values)
+                                : FiltersHelper.CreateTermFilter(term.Key, term.Values);
                         }
                         result.PermanentFilters.Add(filter);
                     }
@@ -150,7 +150,13 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
                 }
                 else
                 {
-                    result = FiltersHelper.CreateNoMatchFilter();
+                    var parsedFilter = ParseRangeFilter(priceRangeFilter.Key, valueIds);
+                    var filters = parsedFilter?.Values
+                        .Select(v => FiltersHelper.CreatePriceRangeFilter(priceRangeFilter.Currency, criteria.Pricelists, v.Lower, v.Upper, v.IncludeLower, v.IncludeUpper))
+                        .Where(f => f != null)
+                        .ToList();
+
+                    result = filters != null ? filters.Or() : FiltersHelper.CreateNoMatchFilter();
                 }
             }
 
@@ -175,10 +181,36 @@ namespace VirtoCommerce.CatalogModule.Data.Search.Indexing
             }
             else
             {
-                result = FiltersHelper.CreateNoMatchFilter();
+                var parsedFilter = ParseRangeFilter(rangeFilter.Key, valueIds);
+
+                result = parsedFilter != null
+                    ? new RangeFilter { FieldName = rangeFilter.Key, Values = parsedFilter.Values }
+                    : FiltersHelper.CreateNoMatchFilter();
             }
 
             return result;
+        }
+
+        private RangeFilter ParseRangeFilter(string key, IList<string> values)
+        {
+            if (values.Count != 1 || _searchPhraseParser == null)
+            {
+                return null;
+            }
+
+            return _searchPhraseParser.Parse($"{key}:{values[0]}").Filters.OfType<RangeFilter>().FirstOrDefault();
+        }
+
+        // A price field is numeric, and search servers refuse a non-numeric term on it.
+        private static IFilter CreatePriceTermFilter(string key, IList<string> values)
+        {
+            var numericValues = values
+                .Where(x => decimal.TryParse(x, NumberStyles.Number & ~NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out _))
+                .ToList();
+
+            return numericValues.Count > 0
+                ? FiltersHelper.CreateTermFilter(key, numericValues)
+                : FiltersHelper.CreateNoMatchFilter();
         }
 
         protected virtual RangeFilterValue ConvertRangeFilterValue(BrowseFilters.RangeFilterValue rangeFilterValue)

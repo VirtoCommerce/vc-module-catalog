@@ -1,6 +1,10 @@
 using System.Linq;
 using System.Threading.Tasks;
+using Moq;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
+using VirtoCommerce.CatalogModule.Core.Search;
+using VirtoCommerce.CatalogModule.Data.Search.BrowseFilters;
+using VirtoCommerce.CatalogModule.Data.Search.Indexing;
 using Xunit;
 
 namespace VirtoCommerce.CatalogModule.Tests
@@ -17,6 +21,7 @@ namespace VirtoCommerce.CatalogModule.Tests
         [InlineData("Unknown:10;Color:Red;Size:size1", "Unknown:10", "Color:Red;Size:[TO 10)")]
         [InlineData("Color:Pink", "", "Color:Pink")] // Predefined attribute term with unknown value produces a filter with unknown value
         [InlineData("Size:unknown", "", "ID:__no_match")] // Predefined range term with unknown value produces a filter which will not return any document
+        [InlineData("Size:[1 TO 10]", "", "Size:[1 TO 10]")] // Explicit range on a predefined range facet produces removable filter
         public async Task TestSimpleTerms(string terms, string expectedPermanentFilters, string expectedRemovableFilters)
         {
             var criteria = new ProductIndexedSearchCriteria
@@ -36,8 +41,10 @@ namespace VirtoCommerce.CatalogModule.Tests
         }
 
         [Theory]
-        [InlineData("price:price1", null, null, "price:price1", "")] // Empty currency produces permanent attribute filter
-        [InlineData("price:price1", "", null, "price:price1", "")] // Empty currency produces permanent attribute filter
+        [InlineData("price:price1", null, null, "ID:__no_match", "")] // Price interval id with empty currency produces a filter which will not return any document
+        [InlineData("price:price1", "", null, "ID:__no_match", "")] // Price interval id with empty currency produces a filter which will not return any document
+        [InlineData("price:50", null, null, "price:50", "")] // Exact numeric price produces permanent attribute filter
+        [InlineData("price:[10 TO 100]", "USD", "1", "", "price_usd_1:[10 TO 100]")] // Explicit range on a predefined price facet produces removable filter
         [InlineData("price:price1", "USD", null, "", "price_usd:[TO 100)")]
         [InlineData("price:price1", "USD", "", "", "price_usd:[TO 100)")]
         [InlineData("price:price1", "EUR", "", "", "price_eur:[TO 200)")] // For EUR we have different range bounds
@@ -69,6 +76,7 @@ namespace VirtoCommerce.CatalogModule.Tests
         [Theory]
         [InlineData("tags:unknown", null, null, "ID:__no_match", "")] // Unknown value produces a filter which will not return any document
         [InlineData("tags:Red", null, null, "Color:Red", "")]
+        [InlineData("tags:red", null, null, "Color:Red", "")] // Values are matched ignoring case
         [InlineData("tags:size1", null, null, "Size:[TO 10)", "")]
         [InlineData("tags:price1", null, null, "ID:__no_match", "")] // Price value with empty currency produces a filter which will not return any document
         [InlineData("tags:price1", "USD", null, "price_usd:[TO 100)", "")]
@@ -94,6 +102,24 @@ namespace VirtoCommerce.CatalogModule.Tests
 
             var removableFilters = string.Join(";", filters.RemovableFilters.Select(kvp => kvp.Value.ToString()));
             Assert.Equal(expectedRemovableFilters, removableFilters);
+        }
+
+        [Fact]
+        public async Task TestTagsTerms_ExactCaseWinsOverIgnoreCase()
+        {
+            var browseFilterService = new Mock<IBrowseFilterService>();
+            browseFilterService
+                .Setup(x => x.GetBrowseFiltersAsync(It.IsAny<ProductIndexedSearchCriteria>()))
+                .ReturnsAsync(
+                [
+                    new AttributeFilter { Key = "Lower", Values = [new AttributeFilterValue { Id = "red" }] },
+                    new AttributeFilter { Key = "Exact", Values = [new AttributeFilterValue { Id = "Red" }] },
+                ]);
+            var termFilterBuilder = new TermFilterBuilder(browseFilterService.Object, GetSearchPhraseParser());
+
+            var filters = await termFilterBuilder.GetTermFiltersAsync(new ProductIndexedSearchCriteria { Terms = ["tags:Red"] });
+
+            Assert.Equal("Exact:Red", string.Join(";", filters.PermanentFilters.Select(f => f.ToString())));
         }
     }
 }

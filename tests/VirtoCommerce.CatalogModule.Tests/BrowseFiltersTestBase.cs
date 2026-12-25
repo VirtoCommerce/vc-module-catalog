@@ -1,9 +1,12 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using VirtoCommerce.CatalogModule.Core.Search;
 using VirtoCommerce.CatalogModule.Data.Search.BrowseFilters;
 using VirtoCommerce.CatalogModule.Data.Search.Indexing;
+using VirtoCommerce.SearchModule.Core.Services;
+using VirtoCommerce.SearchModule.Data.SearchPhraseParsing;
 
 namespace VirtoCommerce.CatalogModule.Tests
 {
@@ -96,7 +99,12 @@ namespace VirtoCommerce.CatalogModule.Tests
 
         protected static ITermFilterBuilder GetTermFilterBuilder()
         {
-            return new TermFilterBuilder(GetBrowseFilterService(), null);
+            return new TermFilterBuilder(GetBrowseFilterService(), GetSearchPhraseParser());
+        }
+
+        protected static ISearchPhraseParser GetSearchPhraseParser()
+        {
+            return new SearchPhraseParser(NullLogger<SearchPhraseParser>.Instance);
         }
 
         protected static IBrowseFilterService GetBrowseFilterService()
