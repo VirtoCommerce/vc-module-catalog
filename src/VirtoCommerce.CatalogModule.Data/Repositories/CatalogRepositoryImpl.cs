@@ -668,6 +668,8 @@ namespace VirtoCommerce.CatalogModule.Data.Repositories
 
             await ExecuteInTransactionWithTimeoutAsync(async () =>
             {
+                await _rawDatabaseCommand.AcquireRemoveCatalogsLockAsync(DbContext);
+
                 // remove products from catalog root
                 var itemIds = await Items
                     .Where(i => i.CategoryId == null && ids.Contains(i.CatalogId))
@@ -733,7 +735,9 @@ namespace VirtoCommerce.CatalogModule.Data.Repositories
         /// </summary>
         protected virtual async Task ExecuteInTransactionWithTimeoutAsync(Func<Task> operation, int? timeoutInSeconds = null)
         {
-            var strategy = DbContext.Database.CreateExecutionStrategy();
+            var strategy = _rawDatabaseCommand.CreateDeleteExecutionStrategy(DbContext);
+            var attempt = 0;
+
             await strategy.ExecuteAsync(async () =>
             {
                 // Increase timeout for heavy delete operations (15 minutes)
@@ -744,6 +748,7 @@ namespace VirtoCommerce.CatalogModule.Data.Repositories
                 {
                     await using var transaction = await DbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
 
+                    await _rawDatabaseCommand.PrepareDeleteTransactionAsync(DbContext, attempt++);
                     await operation();
                     await transaction.CommitAsync();
                 }
