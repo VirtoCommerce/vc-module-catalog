@@ -160,5 +160,29 @@ namespace VirtoCommerce.CatalogModule.Tests
 
             Assert.Equal("Weight=Weight-lb:[TO 10);Length=Length-ft:5", string.Join(";", filters.RemovableFilters.Select(kvp => $"{kvp.Key}={kvp.Value}")));
         }
+
+        [Theory]
+        [InlineData(new[] { "Color" }, null)]
+        [InlineData(null, new[] { "Weight" })]
+        public async Task TestFacetLeftOutByRequest_FiltersByIndexField(string[] includeAggregations, string[] excludeAggregations)
+        {
+            var browseFilterService = new Mock<BrowseFilterService>(null) { CallBase = true };
+            browseFilterService
+                .Setup(x => x.GetStoreAggregationsAsync(It.IsAny<string>()))
+                .ReturnsAsync([new AttributeFilter { Key = "Weight", IndexFieldName = "Weight-lb" }]);
+            var termFilterBuilder = new TermFilterBuilder(browseFilterService.Object, GetSearchPhraseParser());
+            var criteria = new ProductIndexedSearchCriteria
+            {
+                Terms = ["Weight:5"],
+                IncludeAggregations = includeAggregations,
+                ExcludeAggregations = excludeAggregations,
+            };
+
+            var filters = await termFilterBuilder.GetTermFiltersAsync(criteria);
+
+            Assert.Equal("Weight-lb:5", string.Join(";", filters.RemovableFilters.Select(kvp => kvp.Value.ToString())));
+            Assert.Equal(includeAggregations, criteria.IncludeAggregations);
+            Assert.Equal(excludeAggregations, criteria.ExcludeAggregations);
+        }
     }
 }
