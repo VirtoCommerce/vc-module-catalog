@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore.Storage;
 using VirtoCommerce.CatalogModule.Core.Model.Search;
 using VirtoCommerce.CatalogModule.Data.Model;
 using VirtoCommerce.Platform.Core.Common;
@@ -85,5 +86,39 @@ namespace VirtoCommerce.CatalogModule.Data.Repositories
         /// <param name="itemProperty"></param>
         /// <returns></returns>
         Task RemoveAllPropertyValuesAsync(CatalogDbContext dbContext, PropertyEntity catalogProperty, PropertyEntity categoryProperty, PropertyEntity itemProperty);
+
+        /// <summary>
+        /// Creates the execution strategy that runs a delete transaction.
+        /// By default, it is the strategy configured for the context.
+        /// </summary>
+        /// <param name="dbContext"></param>
+        /// <returns></returns>
+        IExecutionStrategy CreateDeleteExecutionStrategy(CatalogDbContext dbContext)
+        {
+            return dbContext.Database.CreateExecutionStrategy();
+        }
+
+        /// <summary>
+        /// Configures a delete transaction right after it begins.
+        /// By default, does nothing.
+        /// </summary>
+        /// <param name="dbContext"></param>
+        /// <param name="attempt">Zero-based number of the attempt to execute the transaction.</param>
+        /// <returns></returns>
+        Task PrepareDeleteTransactionAsync(CatalogDbContext dbContext, int attempt)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Makes the current transaction wait until other transactions that remove catalogs are completed.
+        /// By default, does nothing: only the databases where concurrent removals conflict need it.
+        /// </summary>
+        /// <param name="dbContext"></param>
+        /// <returns></returns>
+        Task AcquireRemoveCatalogsLockAsync(CatalogDbContext dbContext)
+        {
+            return Task.CompletedTask;
+        }
     }
 }
