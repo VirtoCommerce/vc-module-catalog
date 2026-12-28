@@ -51,7 +51,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.BrowseFilters
 
         public string GetIndexFieldName()
         {
-            return IndexFieldName ?? Key;
+            return string.IsNullOrEmpty(IndexFieldName) ? Key : IndexFieldName;
         }
     }
 
@@ -88,7 +88,7 @@ namespace VirtoCommerce.CatalogModule.Data.Search.BrowseFilters
 
         public string GetIndexFieldName()
         {
-            return IndexFieldName ?? Key;
+            return string.IsNullOrEmpty(IndexFieldName) ? Key : IndexFieldName;
         }
     }
 
