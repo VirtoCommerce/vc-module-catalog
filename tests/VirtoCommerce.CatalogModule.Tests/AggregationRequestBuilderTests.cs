@@ -16,7 +16,7 @@ namespace VirtoCommerce.CatalogModule.Tests
         [InlineData("Unknown:10;Color:Red", "(Unknown:10 AND Color:Red)", "Unknown:10", "(Unknown:10 AND Color:Red)")]
         [InlineData("Unknown:10;Color:Red;Size:size1", "(Unknown:10 AND Color:Red AND Size:[TO 10))", "(Unknown:10 AND Size:[TO 10))", "(Unknown:10 AND Color:Red)")]
         [InlineData("Color:Pink", "Color:Pink", null, "Color:Pink")]
-        [InlineData("Size:unknown", "ID:", "ID:", null)]
+        [InlineData("Size:unknown", "ID:__no_match", "ID:__no_match", null)]
         public async Task TestSimpleAggregations(string terms, string expectedFilter1, string expectedFilter2, string expectedFilter3)
         {
             // Arrange
